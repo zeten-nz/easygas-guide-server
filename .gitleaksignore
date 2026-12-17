@@ -67,3 +67,9 @@ c74ad004797e5dd19be2ff57e8042e9b4923af53:tests/manual-recovery.e2e.ts:generic-ap
 # commit removed the literal from the comment; this pins that one historical
 # occurrence. Same non-secret test fixture — not the file or rule, just this line.
 c0baf2a83e4efeabecb22d7791bd56389c232545:.gitleaksignore:generic-api-key:56
+
+# FALSE POSITIVE (rule: generic-api-key) — tests/checklist-kinds.e2e.ts:30
+# `const PASSWORD` is the suite's fixed TEST-ONLY login password for users the
+# suite itself creates (and deletes) in the isolated *_test DB — same pattern and
+# literal as tests/checklist.e2e.ts. Not a real credential. Pinned to its commit.
+09ccab683f557e119d6ed917665e411dafc0d5ba:tests/checklist-kinds.e2e.ts:generic-api-key:30
