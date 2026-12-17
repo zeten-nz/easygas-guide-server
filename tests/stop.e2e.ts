@@ -455,6 +455,26 @@ async function run(): Promise<void> {
       const right = await http('POST', `/api/v1/jobs/${jobId}/stop/approve`, { cookie: masterA2Cookie });
       assert.equal(right.status, 200, JSON.stringify(right.body));
 
+      // A linked master who can no longer act must not freeze the USTA's STOPs.
+      const vehicleG = await mkVehicle('TSP007GG');
+      const second = await mkStartedJobWithChecklist(vehicleG);
+      assert.equal((await complete(second.jobId, second.steps[0].id, ustaACookie)).status, 200);
+      assert.equal(
+        (
+          await complete(second.jobId, second.steps[1].id, ustaACookie, {
+            measurements: [{ measurementId: second.steps[1].measurements[0].id, value: 1.1 }],
+          })
+        ).status,
+        200,
+      );
+      await db('users').where({ id: fx.ids.masterA2 }).update({ status: 'BLOCKED' });
+      try {
+        const fallback = await http('POST', `/api/v1/jobs/${second.jobId}/stop/approve`, { cookie: masterACookie });
+        assert.equal(fallback.status, 200, JSON.stringify(fallback.body));
+      } finally {
+        await db('users').where({ id: fx.ids.masterA2 }).update({ status: 'ACTIVE' });
+      }
+
       const audit = await db('audit_logs')
         .where({ action: 'USER_MASTER_ASSIGNED', entity_type: 'user', entity_id: String(fx.ids.ustaA) })
         .first();
