@@ -538,6 +538,9 @@ async function run(): Promise<void> {
     const ov = typeof audit.old_value === 'string' ? JSON.parse(audit.old_value) : audit.old_value;
     assert.ok(ov.measurements.some((m: any) => Number(m.value) === 14), 'old values kept in the audit');
     assert.ok(await db('audit_logs').where({ action: 'PHOTO_REMOVED', entity_id: String(p02.id) }).first());
+    const gallery = await http('GET', `/api/v1/jobs/${jobId}/photos?limit=60`, { cookie: masterCookie });
+    assert.equal(gallery.status, 200, JSON.stringify(gallery.body));
+    assert.ok(!gallery.body.photos.some((p: any) => p.id === p02.id), 'removed photos are not in the report gallery');
   });
 
   void fx;
