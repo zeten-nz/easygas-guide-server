@@ -389,6 +389,81 @@ async function run(): Promise<void> {
     assert.ok(audit && audit.user_id === fx.ids.masterA);
   });
 
+  // 7b. Four-eyes: a MASTER who performed the STOP step can never decide it.
+  await test('the performer of a STOP step cannot approve or reject it (four-eyes); another MASTER can', async () => {
+    const vehicleE = await mkVehicle('TSP005EE');
+    const j = await http('POST', '/api/v1/jobs', { cookie: masterACookie, body: { customerId, vehicleId: vehicleE } });
+    assert.equal(j.status, 201, JSON.stringify(j.body));
+    const jobId = j.body.job.id as number;
+    assert.equal((await http('POST', `/api/v1/jobs/${jobId}/start`, { cookie: masterACookie })).status, 200);
+    const a = await http('POST', `/api/v1/jobs/${jobId}/checklist`, { cookie: masterACookie, body: { templateId } });
+    assert.equal(a.status, 201, JSON.stringify(a.body));
+    const steps = a.body.checklist.steps as any[];
+    assert.equal((await complete(jobId, steps[0].id, masterACookie)).status, 200);
+    const sub = await complete(jobId, steps[1].id, masterACookie, {
+      measurements: [{ measurementId: steps[1].measurements[0].id, value: 1.1 }],
+    });
+    assert.equal(sub.status, 200, JSON.stringify(sub.body));
+    assert.equal(sub.body.checklist.steps[1].stopApproval.submittedById, fx.ids.masterA);
+
+    const self = await http('POST', `/api/v1/jobs/${jobId}/stop/approve`, { cookie: masterACookie });
+    assert.equal(self.status, 403, JSON.stringify(self.body));
+    assert.equal(self.body.error.code, 'STOP_SELF_DECISION');
+    const selfReject = await http('POST', `/api/v1/jobs/${jobId}/stop/reject`, {
+      cookie: masterACookie,
+      body: { reason: "O'zimni rad etaman" },
+    });
+    assert.equal(selfReject.status, 403);
+    assert.equal((await db('stop_approvals').where({ job_id: jobId }).first()).status, 'PENDING');
+
+    const other = await http('POST', `/api/v1/jobs/${jobId}/stop/approve`, { cookie: masterA2Cookie });
+    assert.equal(other.status, 200, JSON.stringify(other.body));
+    assert.equal((await db('stop_approvals').where({ job_id: jobId }).first()).decided_by, fx.ids.masterA2);
+  });
+
+  // 7c. Team structure: an USTA linked to a MASTER is decided by that MASTER only.
+  await test('RAHBAR/ADMIN link an USTA to a MASTER; only that MASTER decides their STOPs', async () => {
+    const put = (id: number, masterId: number | null, cookie: string) =>
+      http('PUT', `/api/v1/users/${id}/master`, { cookie, body: { masterId } });
+
+    assert.equal((await put(fx.ids.ustaA, fx.ids.masterA2, ustaACookie)).status, 403, 'USTA cannot pick a master');
+    assert.equal((await put(fx.ids.ustaA, fx.ids.masterA2, masterACookie)).status, 403, 'MASTER cannot either');
+    const bad = await put(fx.ids.masterA, fx.ids.masterA2, adminCookie);
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, 'NOT_AN_USTA');
+    const notMaster = await put(fx.ids.ustaA, fx.ids.ustaB, adminCookie);
+    assert.equal(notMaster.status, 400);
+    assert.equal(notMaster.body.error.code, 'INVALID_MASTER');
+
+    const ok = await put(fx.ids.ustaA, fx.ids.masterA2, adminCookie);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.user.masterId, fx.ids.masterA2);
+    assert.equal(ok.body.user.masterName, 'St MasterA2');
+
+    try {
+      const vehicleF = await mkVehicle('TSP006FF');
+      const { jobId, steps } = await mkStartedJobWithChecklist(vehicleF);
+      assert.equal((await complete(jobId, steps[0].id, ustaACookie)).status, 200);
+      const sub = await complete(jobId, steps[1].id, ustaACookie, {
+        measurements: [{ measurementId: steps[1].measurements[0].id, value: 1.1 }],
+      });
+      assert.equal(sub.status, 200, JSON.stringify(sub.body));
+
+      const wrong = await http('POST', `/api/v1/jobs/${jobId}/stop/approve`, { cookie: masterACookie });
+      assert.equal(wrong.status, 403, JSON.stringify(wrong.body));
+      assert.equal(wrong.body.error.code, 'STOP_NOT_YOUR_TEAM');
+      const right = await http('POST', `/api/v1/jobs/${jobId}/stop/approve`, { cookie: masterA2Cookie });
+      assert.equal(right.status, 200, JSON.stringify(right.body));
+
+      const audit = await db('audit_logs')
+        .where({ action: 'USER_MASTER_ASSIGNED', entity_type: 'user', entity_id: String(fx.ids.ustaA) })
+        .first();
+      assert.ok(audit && audit.user_id === fx.ids.admin);
+    } finally {
+      assert.equal((await put(fx.ids.ustaA, null, adminCookie)).status, 200);
+    }
+  });
+
   // 8. Idempotency / after-decision
   await test('duplicate approve and reject-after-approve are refused', async () => {
     const again = await http('POST', `/api/v1/jobs/${jobA.jobId}/stop/approve`, { cookie: masterACookie });

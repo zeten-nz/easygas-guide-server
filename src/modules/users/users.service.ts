@@ -18,9 +18,16 @@ interface RequestMeta {
 
 const baseSelect = () =>
   db('users')
-    .select('users.*', 'roles.code as role_code', 'branches.name as branch_name')
+    .select(
+      'users.*',
+      'roles.code as role_code',
+      'branches.name as branch_name',
+      'master.first_name as master_first',
+      'master.last_name as master_last',
+    )
     .join('roles', 'roles.id', 'users.role_id')
     .leftJoin('branches', 'branches.id', 'users.branch_id')
+    .leftJoin('users as master', 'master.id', 'users.master_id')
     .whereNull('users.deleted_at');
 
 async function findDetail(id: number): Promise<UserWithRoleBranch | undefined> {
@@ -514,3 +521,63 @@ export async function resetUserPassword(
 
 // Re-export so future admin flows (e.g. manual session revocation UI) have one entry point.
 export { revokeAllSessions };
+
+/**
+ * Team structure: link an USTA to the MASTER who supervises them (or unlink with
+ * null). Only RAHBAR (own branch) and ADMIN may do this — the technician never
+ * picks their own master. Both must be ACTIVE and in the same branch.
+ */
+export async function setUserMaster(
+  actor: AuthUser,
+  id: number,
+  masterId: number | null,
+  meta: RequestMeta,
+): Promise<UserDetail> {
+  await db.transaction(async (trx) => {
+    const target = (await trx('users')
+      .select('users.*', 'roles.code as role_code')
+      .join('roles', 'roles.id', 'users.role_id')
+      .where('users.id', id)
+      .whereNull('users.deleted_at')
+      .forUpdate()
+      .first()) as (UserRow & { role_code: RoleCode; master_id: number | null }) | undefined;
+    if (!target || (isBranchScoped(actor.role) && target.branch_id !== actor.branchId)) {
+      throw ApiError.notFound('Foydalanuvchi topilmadi');
+    }
+    if (target.role_code !== 'USTA') {
+      throw ApiError.badRequest("Masterga faqat ustani biriktirish mumkin", 'NOT_AN_USTA');
+    }
+
+    if (masterId !== null) {
+      const master = (await trx('users')
+        .select('users.*', 'roles.code as role_code')
+        .join('roles', 'roles.id', 'users.role_id')
+        .where('users.id', masterId)
+        .whereNull('users.deleted_at')
+        .first()) as (UserRow & { role_code: RoleCode }) | undefined;
+      if (!master || master.role_code !== 'MASTER' || master.status !== 'ACTIVE') {
+        throw ApiError.badRequest('Tanlangan foydalanuvchi faol Master emas', 'INVALID_MASTER');
+      }
+      if (master.branch_id !== target.branch_id) {
+        throw ApiError.badRequest('Usta va Master bitta filialda bo\'lishi kerak', 'MASTER_BRANCH_MISMATCH');
+      }
+    }
+
+    if ((target.master_id ?? null) === masterId) return;
+    await trx('users').where({ id }).update({ master_id: masterId, updated_at: trx.fn.now() });
+    await logAudit(
+      {
+        userId: actor.id,
+        action: 'USER_MASTER_ASSIGNED',
+        entityType: 'user',
+        entityId: id,
+        oldValue: { masterId: target.master_id ?? null },
+        newValue: { masterId },
+        ...meta,
+      },
+      trx,
+    );
+  });
+
+  return (await findDetail(id).then((r) => r && toUserDetail(r))) as UserDetail;
+}

@@ -404,6 +404,44 @@ export const openapiSpec = {
         },
       },
     },
+    '/users/{id}/master': {
+      parameters: [{ $ref: '#/components/parameters/IdPath' }],
+      put: {
+        tags: ['Users'],
+        operationId: 'usersSetMaster',
+        summary: 'Link an USTA to their supervising MASTER',
+        description:
+          'Requires permission: users.assign_master (RAHBAR own branch, ADMIN). masterId null unlinks. When linked, only that MASTER may decide the USTA\'s STOP checkpoints.',
+        parameters: [{ $ref: '#/components/parameters/CsrfTokenHeader' }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['masterId'],
+                properties: { masterId: { type: ['integer', 'null'] } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Link updated.',
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { user: { $ref: '#/components/schemas/UserDetail' } } },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '422': { $ref: '#/components/responses/ValidationError' },
+        },
+      },
+    },
     '/users/{id}/block': {
       parameters: [{ $ref: '#/components/parameters/IdPath' }],
       post: {
@@ -3118,6 +3156,8 @@ export const openapiSpec = {
           role: { $ref: '#/components/schemas/RoleCode' },
           branchId: { type: ['integer', 'null'] },
           branchName: { type: ['string', 'null'] },
+          masterId: { type: ['integer', 'null'] },
+          masterName: { type: ['string', 'null'] },
           status: { $ref: '#/components/schemas/UserStatus' },
           lastLoginAt: { type: ['string', 'null'], format: 'date-time' },
           createdAt: { type: 'string', format: 'date-time' },
@@ -3408,10 +3448,11 @@ export const openapiSpec = {
       },
       StepStopApproval: {
         type: 'object',
-        required: ['status', 'attempt', 'submittedByName', 'submittedAt'],
+        required: ['status', 'attempt', 'submittedById', 'submittedByName', 'submittedAt'],
         properties: {
           status: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] },
           attempt: { type: 'integer' },
+          submittedById: { type: 'integer' },
           submittedByName: { type: 'string' },
           submittedAt: { type: 'string', format: 'date-time' },
           decidedByName: { type: ['string', 'null'] },

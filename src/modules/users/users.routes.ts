@@ -11,6 +11,7 @@ import {
   updateUserSchema,
   userIdParamsSchema,
   resetUserPasswordSchema,
+  setUserMasterSchema,
 } from './users.validators';
 import * as service from './users.service';
 import type { ListUsersQuery } from './users.validators';
@@ -62,6 +63,17 @@ usersRouter.patch(
   validate({ params: userIdParamsSchema, body: updateUserSchema }),
   async (req: Request, res: Response) => {
     const user = await service.updateUser(req.user!, Number(req.params.id), req.body, requestMeta(req));
+    res.json({ user });
+  },
+);
+
+// Team structure (RAHBAR own branch / ADMIN): link an USTA to their MASTER.
+usersRouter.put(
+  '/:id/master',
+  requirePermission('users.assign_master'),
+  validate({ params: userIdParamsSchema, body: setUserMasterSchema }),
+  async (req: Request, res: Response) => {
+    const user = await service.setUserMaster(req.user!, Number(req.params.id), req.body.masterId, requestMeta(req));
     res.json({ user });
   },
 );

@@ -104,6 +104,25 @@ async function lockPendingStop(trx: Knex.Transaction, actor: AuthUser, jobId: nu
     throw ApiError.conflict("STOP bosqichi tasdiq kutish holatida emas", 'STOP_STEP_STATE_INVALID');
   }
 
+  // Four-eyes rule: whoever performed or submitted the STOP step can never be
+  // the one who decides it — not even a MASTER working as the technician.
+  if (approval.submitted_by === actor.id || step.completed_by === actor.id) {
+    throw ApiError.forbidden(
+      "O'zingiz bajargan STOP bosqichini o'zingiz tasdiqlay olmaysiz — boshqa Master tasdiqlashi kerak",
+      'STOP_SELF_DECISION',
+    );
+  }
+
+  // Team structure: an USTA linked to a MASTER (by RAHBAR/ADMIN) is supervised
+  // by that master only — other masters cannot decide their STOP checkpoints.
+  const submitter = await trx('users').select('master_id').where({ id: approval.submitted_by }).first();
+  if (submitter?.master_id && submitter.master_id !== actor.id) {
+    throw ApiError.forbidden(
+      "Bu ustaning STOP bosqichini faqat unga biriktirilgan Master tasdiqlaydi",
+      'STOP_NOT_YOUR_TEAM',
+    );
+  }
+
   return { job, approval, step };
 }
 

@@ -34,6 +34,8 @@ export interface SubmittedMeasurement {
 export interface StepStopApprovalInfo {
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   attempt: number;
+  /** Lets the client hide decision buttons from the submitter (four-eyes). */
+  submittedById: number;
   submittedByName: string;
   submittedAt: Date;
   decidedByName: string | null;
@@ -200,6 +202,7 @@ export async function getJobChecklist(actor: AuthUser, jobId: number): Promise<J
       approvalByStep.set(a.job_step_id, {
         status: a.status,
         attempt: a.attempt,
+        submittedById: a.submitted_by,
         submittedByName: `${a.sub_first} ${a.sub_last}`,
         submittedAt: a.submitted_at,
         decidedByName: a.dec_first ? `${a.dec_first} ${a.dec_last}` : null,
