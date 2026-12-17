@@ -313,6 +313,18 @@ async function run(): Promise<void> {
     assert.equal((await upload(photosPath(jobB.jobId, jobB.steps[1].id), PNG_BYTES, 'a.png', ustaBCookie)).status, 404);
   });
 
+  await test('only the job executor may upload (an upload can replace evidence)', async () => {
+    const before = await db('jobs').where({ id: jobB.jobId }).first();
+    await db('jobs').where({ id: jobB.jobId }).update({ assigned_technician_id: fx.ids.sifat });
+    try {
+      const res = await upload(photosPath(jobB.jobId, jobB.steps[1].id), PNG_BYTES, 'a.png', ustaACookie);
+      assert.equal(res.status, 403, JSON.stringify(res.body));
+      assert.equal(await db('job_photos').where({ job_id: jobB.jobId }).count('* as n').first().then((r: any) => Number(r.n)), 0);
+    } finally {
+      await db('jobs').where({ id: jobB.jobId }).update({ assigned_technician_id: before.assigned_technician_id });
+    }
+  });
+
   await test('non-image bytes and oversized files are rejected', async () => {
     const fake = await upload(photosPath(jobB.jobId, jobB.steps[1].id), FAKE_PNG, 'fake.png', ustaACookie);
     assert.equal(fake.status, 422);

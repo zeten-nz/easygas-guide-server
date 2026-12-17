@@ -134,6 +134,11 @@ export async function uploadStepPhoto(
     if (!jobRow || !isWorkable(jobRow)) {
       throw ApiError.conflict("Foto yuklash uchun ish ish jarayonida bo'lishi kerak", 'JOB_NOT_IN_PROGRESS');
     }
+    // Same gate as complete/edit/remove: an upload can REPLACE a slot's photo
+    // (the old file is deleted), so only the job's executor may upload.
+    if (!canExecuteJob(actor, jobRow)) {
+      throw ApiError.forbidden('Bu ish sizga biriktirilmagan');
+    }
 
     const checklist = await trx('job_checklists').where({ job_id: jobId }).first();
     if (!checklist) throw ApiError.notFound('Bu ishga checklist biriktirilmagan');
