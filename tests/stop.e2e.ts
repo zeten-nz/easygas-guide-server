@@ -452,6 +452,18 @@ async function run(): Promise<void> {
       const view = await http('GET', `/api/v1/jobs/${jobId}/checklist`, { cookie: masterACookie });
       assert.equal(view.body.checklist.steps[1].stopApproval.teamMasterId, fx.ids.masterA2);
 
+      // Approval inbox: only the team master sees it; the USTA has no inbox at all.
+      const inboxTeam = await http('GET', '/api/v1/stops/pending', { cookie: masterA2Cookie });
+      assert.equal(inboxTeam.status, 200, JSON.stringify(inboxTeam.body));
+      const item = inboxTeam.body.stops.find((x: any) => x.jobId === jobId);
+      assert.ok(item, 'team master sees the pending STOP');
+      assert.equal(item.jobStepId, steps[1].id);
+      assert.equal(item.vehicle.plateNumber, 'TSP006FF');
+      assert.equal(item.measurements[0].value, 1.1);
+      const inboxOther = await http('GET', '/api/v1/stops/pending', { cookie: masterACookie });
+      assert.ok(!inboxOther.body.stops.some((x: any) => x.jobId === jobId), 'other master does not');
+      assert.equal((await http('GET', '/api/v1/stops/pending', { cookie: ustaACookie })).status, 403);
+
       const wrong = await http('POST', `/api/v1/jobs/${jobId}/stop/approve`, { cookie: masterACookie });
       assert.equal(wrong.status, 403, JSON.stringify(wrong.body));
       assert.equal(wrong.body.error.code, 'STOP_NOT_YOUR_TEAM');

@@ -28,6 +28,7 @@ const MOUNTS = [
   '/api/v1/jobs/:jobId/checklist/steps/:stepId/photos',
   '/api/v1/jobs/:jobId/checklist',
   '/api/v1/jobs/:jobId/stop',
+  '/api/v1/stops',
   '/api/v1/jobs/:jobId/risks',
   '/api/v1/jobs/:jobId/gps',
   '/api/v1/jobs/:jobId/quality',

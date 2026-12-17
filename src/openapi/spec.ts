@@ -1712,6 +1712,70 @@ export const openapiSpec = {
         },
       },
     },
+    '/stops/pending': {
+      get: {
+        tags: ['STOP'],
+        operationId: 'stopsPending',
+        summary: "The Master's approval inbox",
+        description:
+          'Requires permission: stops.approve. PENDING STOP checkpoints the actor may decide now (branch scope, never their own work, linked USTA only for their master), oldest first, with the submitted values and photo ids.',
+        responses: {
+          '200': {
+            description: 'Pending STOPs.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    total: { type: 'integer' },
+                    stops: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          jobId: { type: 'integer' },
+                          jobStepId: { type: 'integer' },
+                          stepName: { type: 'string' },
+                          stepOrder: { type: 'integer' },
+                          vehicle: {
+                            type: 'object',
+                            properties: {
+                              make: { type: ['string', 'null'] },
+                              model: { type: ['string', 'null'] },
+                              plateNumber: { type: ['string', 'null'] },
+                            },
+                          },
+                          submittedByName: { type: 'string' },
+                          submittedAt: { type: 'string', format: 'date-time' },
+                          attempt: { type: 'integer' },
+                          measurements: {
+                            type: 'array',
+                            items: {
+                              type: 'object',
+                              properties: {
+                                name: { type: 'string' },
+                                unit: { type: 'string' },
+                                kind: { type: 'string' },
+                                value: { type: ['number', 'null'] },
+                                valueText: { type: ['string', 'null'] },
+                                withinRange: { type: ['boolean', 'null'] },
+                              },
+                            },
+                          },
+                          photoIds: { type: 'array', items: { type: 'integer' } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+        },
+      },
+    },
     '/jobs/{jobId}/stop/approve': {
       parameters: [{ $ref: '#/components/parameters/JobIdPath' }],
       post: {
