@@ -91,6 +91,22 @@ jobChecklistRouter.post(
   },
 );
 
+/** Edit a done step while the job is in progress (same attempt, values/photos stay). */
+jobChecklistRouter.post(
+  '/steps/:stepId/edit',
+  requirePermission('checklist.execute'),
+  validate({ params: stepParamsSchema }),
+  async (req: Request, res: Response) => {
+    const checklist = await service.editStep(
+      req.user!,
+      Number(req.params.jobId),
+      Number(req.params.stepId),
+      requestMeta(req),
+    );
+    res.json({ checklist, message: 'Bosqich tahrirlash uchun ochildi' });
+  },
+);
+
 /** §24 correction: re-open a done step as a new attempt (REOPENED jobs only). */
 jobChecklistRouter.post(
   '/steps/:stepId/redo',

@@ -3395,6 +3395,58 @@
         }
       }
     },
+    "/jobs/{jobId}/checklist/steps/{stepId}/edit": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobIdPath"
+        },
+        {
+          "$ref": "#/components/parameters/StepIdPath"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Checklist"
+        ],
+        "operationId": "checklistEditStep",
+        "summary": "Edit a done checklist step",
+        "description": "Requires permission: checklist.execute. IN_PROGRESS jobs only: reopens a done step in the SAME attempt so its answers and photos can be changed; an edited STOP needs a fresh Master decision on resubmission.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfTokenHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Step reopened for editing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "checklist": {
+                      "$ref": "#/components/schemas/JobChecklist"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
     "/jobs/{jobId}/checklist/steps/{stepId}/redo": {
       "parameters": [
         {
@@ -3768,6 +3820,49 @@
           },
           "422": {
             "$ref": "#/components/responses/ValidationError"
+          }
+        }
+      }
+    },
+    "/jobs/{jobId}/checklist/steps/{stepId}/photos/{photoId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobIdPath"
+        },
+        {
+          "$ref": "#/components/parameters/StepIdPath"
+        },
+        {
+          "$ref": "#/components/parameters/PhotoIdPath"
+        }
+      ],
+      "delete": {
+        "tags": [
+          "Photos"
+        ],
+        "operationId": "photosRemove",
+        "summary": "Remove a photo of a step being worked on",
+        "description": "Requires permission: checklist.execute. Only while the step is PENDING (in progress or being edited); the stored object is deleted.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CsrfTokenHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Photo removed."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
           }
         }
       }

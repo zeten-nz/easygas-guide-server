@@ -402,15 +402,21 @@ async function run(): Promise<void> {
     assert.equal(jobRow.status, 'IN_PROGRESS');
   });
 
-  await test('photos are inaccessible cross-branch and have no delete surface', async () => {
+  await test('photos are inaccessible cross-branch; a submitted step\'s photos cannot be deleted', async () => {
     const fileRes = await fetch(`${baseUrl}${photosPath(jobB.jobId, jobB.steps[1].id)}/${uploadedPhotoId}/file`, {
       headers: { cookie: ustaBCookie },
     });
     assert.equal(fileRes.status, 404, 'cross-branch photo access must 404');
     assert.equal(
       (await http('DELETE', `${photosPath(jobB.jobId, jobB.steps[1].id)}/${uploadedPhotoId}`, { cookie: adminCookie })).status,
-      404,
-      'photos are immutable evidence — no delete route',
+      403,
+      'only technicians (checklist.execute) may remove photos',
+    );
+    // The step was submitted (waiting for the Master) — its evidence is frozen.
+    assert.equal(
+      (await http('DELETE', `${photosPath(jobB.jobId, jobB.steps[1].id)}/${uploadedPhotoId}`, { cookie: ustaACookie })).status,
+      409,
+      'a submitted step\'s photos are immutable evidence',
     );
   });
 

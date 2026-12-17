@@ -161,6 +161,8 @@ export async function getJobChecklist(actor: AuthUser, jobId: number): Promise<J
           .select('job_photos.*', 'users.first_name', 'users.last_name')
           .join('users', 'users.id', 'job_photos.created_by')
           .whereIn('job_photos.job_step_id', jobStepIds)
+          // Replaced/removed photos are gone (object deleted) — never listed.
+          .whereNot('job_photos.status', 'REMOVED')
           .orderBy('job_photos.id')
       : [];
   const photosByStep = new Map<number, StepPhotoInfo[]>();
@@ -535,6 +537,9 @@ export async function completeStep(
       throw new ApiError(422, 'OUT_OF_RANGE', "O'lchov qiymatlari talabga javob bermaydi", validationErrors);
     }
 
+    // A step reopened for editing keeps its attempt: its previous values are
+    // replaced (they are preserved in the STEP_EDIT_STARTED audit entry).
+    await trx('step_measurements').where({ job_step_id: jobStep.id, attempt }).del();
     for (const row of toStore) {
       await trx('step_measurements').insert({
         job_step_id: jobStep.id,
@@ -705,6 +710,75 @@ export async function redoStep(
           stepStatus: 'PENDING',
           attempt: jobStep.attempt + 1,
         },
+        ...meta,
+      },
+      trx,
+    );
+  });
+
+  return (await getJobChecklist(actor, jobId))!;
+}
+
+/**
+ * Editing until the job is finished: while the job is IN_PROGRESS a done step
+ * (COMPLETED or an APPROVED STOP) may be reopened to change its answers and
+ * photos. Unlike the §24 redo it keeps the SAME attempt, so the step's photos
+ * and values stay in place and can be changed one by one (a replaced photo is
+ * deleted). The previous values are kept in the audit entry. An edited STOP
+ * step goes back to a Master for a fresh decision when it is resubmitted.
+ */
+export async function editStep(
+  actor: AuthUser,
+  jobId: number,
+  jobStepId: number,
+  meta: RequestMeta,
+): Promise<JobChecklistView> {
+  await loadScopedJob(actor, jobId);
+
+  await db.transaction(async (trx) => {
+    const job = await trx('jobs').where({ id: jobId }).forUpdate().first();
+    if (!job || job.status !== 'IN_PROGRESS') {
+      throw ApiError.conflict(
+        "Bosqichni faqat ish jarayonida (STOP kutilmayotganda) tahrirlash mumkin",
+        'JOB_NOT_EDITABLE',
+      );
+    }
+    if (!canExecuteJob(actor, job)) {
+      throw ApiError.forbidden('Bu ish sizga biriktirilmagan');
+    }
+
+    const checklist = await trx('job_checklists').where({ job_id: jobId }).forUpdate().first();
+    if (!checklist) throw ApiError.notFound('Bu ishga checklist biriktirilmagan');
+
+    const jobStep = await trx('job_steps')
+      .select('job_steps.*', 'checklist_steps.name as step_name', 'checklist_steps.sort_order')
+      .join('checklist_steps', 'checklist_steps.id', 'job_steps.step_id')
+      .where('job_steps.id', jobStepId)
+      .where('job_steps.job_checklist_id', checklist.id)
+      .forUpdate()
+      .first();
+    if (!jobStep) throw ApiError.notFound('Bosqich topilmadi');
+    if (!STEP_DONE_STATUSES.includes(jobStep.status)) {
+      throw ApiError.conflict('Faqat bajarilgan bosqichni tahrirlash mumkin', 'STEP_NOT_DONE');
+    }
+
+    const previous = await trx('step_measurements')
+      .where({ job_step_id: jobStep.id, attempt: jobStep.attempt })
+      .select('measurement_id', 'value', 'value_text');
+
+    await trx('job_steps')
+      .where({ id: jobStep.id })
+      .update({ status: 'PENDING', completed_by: null, completed_at: null, updated_at: trx.fn.now() });
+    await trx('job_checklists').where({ id: checklist.id }).update({ completed_at: null, updated_at: trx.fn.now() });
+
+    await logAudit(
+      {
+        userId: actor.id,
+        action: 'STEP_EDIT_STARTED',
+        entityType: 'job_step',
+        entityId: jobStep.id,
+        oldValue: { stepStatus: jobStep.status, note: jobStep.note, measurements: previous },
+        newValue: { jobId, step: jobStep.step_name, sortOrder: jobStep.sort_order, stepStatus: 'PENDING', attempt: jobStep.attempt },
         ...meta,
       },
       trx,

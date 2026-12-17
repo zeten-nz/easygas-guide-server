@@ -672,6 +672,32 @@ async function run(): Promise<void> {
     }
   });
 
+  await test('editing an approved STOP step sends it back to the Master for a fresh decision', async () => {
+    const edit = await http('POST', `/api/v1/jobs/${jobA.jobId}/checklist/steps/${jobA.steps[1].id}/edit`, { cookie: ustaACookie });
+    assert.equal(edit.status, 200, JSON.stringify(edit.body));
+    assert.equal(edit.body.checklist.steps[1].status, 'PENDING');
+    assert.equal(edit.body.checklist.completedAt, null);
+
+    const resubmit = await complete(jobA.jobId, jobA.steps[1].id, ustaACookie, {
+      measurements: [{ measurementId: pressureIdA, value: 1.3 }],
+    });
+    assert.equal(resubmit.status, 200, JSON.stringify(resubmit.body));
+    assert.equal(resubmit.body.checklist.steps[1].status, 'WAITING_APPROVAL');
+    assert.equal(resubmit.body.checklist.steps[1].stopApproval.status, 'PENDING');
+    assert.equal((await db('jobs').where({ id: jobA.jobId }).first()).status, 'WAITING_STOP_APPROVAL');
+
+    // While a STOP is pending nothing else can be edited.
+    const blocked = await http('POST', `/api/v1/jobs/${jobA.jobId}/checklist/steps/${jobA.steps[0].id}/edit`, {
+      cookie: ustaACookie,
+    });
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.body.error.code, 'JOB_NOT_EDITABLE');
+
+    const approve = await http('POST', `/api/v1/jobs/${jobA.jobId}/stop/approve`, { cookie: masterACookie });
+    assert.equal(approve.status, 200, JSON.stringify(approve.body));
+    assert.ok(approve.body.checklist.completedAt, 'checklist complete again after the fresh approval');
+  });
+
   await cleanup();
   server.close();
   await db.destroy();

@@ -30,7 +30,10 @@ const upload = multer({
 
 /**
  * Mounted at /api/v1/jobs/:jobId/checklist/steps/:stepId/photos (mergeParams).
- * Photos are immutable evidence — there is NO delete/replace surface.
+ * Photos of a submitted/done step are immutable evidence. While a step is
+ * still being worked on (or edited) a photo may be removed, and a new photo
+ * for an already-covered slot replaces the old one; either way the old
+ * object is deleted from storage.
  * Ownership (job/step/uploader) is derived from the session and route
  * resources; any client-sent jobId/uploadedBy fields are ignored.
  */
@@ -72,6 +75,22 @@ stepPhotosRouter.post(
       slotId,
     );
     res.status(201).json({ photo, message: 'Rasm yuklandi' });
+  },
+);
+
+stepPhotosRouter.delete(
+  '/:photoId',
+  requirePermission('checklist.execute'),
+  validate({ params: photoParamsSchema }),
+  async (req: Request, res: Response) => {
+    await service.removeStepPhoto(
+      req.user!,
+      Number(req.params.jobId),
+      Number(req.params.stepId),
+      Number(req.params.photoId),
+      requestMeta(req),
+    );
+    res.json({ message: "Rasm o'chirildi" });
   },
 );
 
