@@ -1,0 +1,377 @@
+{
+  "$comment": "Generated from EasyGas_Elektron_Cheklist.html (TPL). Load with: npm run template:import -- data/templates/gbu-universal-v1.json",
+  "name": "GBU o'rnatish — universal",
+  "description": "EASY GAS elektron cheklist: 12 bosqich, 4 ta STOP nuqta (1, 4, 10, 12). Har bosqichda diqqat nuqtalari, o'lchovlar va nomli fotolar.",
+  "publish": true,
+  "steps": [
+    {
+      "name": "Qabul va diagnostika",
+      "description": null,
+      "requirements": "• Kompressiya farqi 10% dan oshmasligi shart\n• Mavjud xatolar skaner bilan o'qilib YOZIB QO'YILADI\n• Tosol, GRM va kuzov korroziyasi baholanadi",
+      "isStop": true,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Kompressiya farqi",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "%",
+          "minValue": 0,
+          "maxValue": 10,
+          "limitMode": "NOTE"
+        },
+        {
+          "name": "Mavjud xato kodlari",
+          "required": true,
+          "kind": "TEXT"
+        }
+      ],
+      "photoSlots": [
+        {
+          "code": "P01",
+          "label": "Avto + davlat raqami"
+        },
+        {
+          "code": "P02",
+          "label": "Odometr"
+        }
+      ]
+    },
+    {
+      "name": "Komplekt tanlash",
+      "description": null,
+      "requirements": "• Reduktor dvigatel kVt bo'yicha aniq tanlanadi\n• Jiklyor Ø TABLITSA bo'yicha, «taxminan» emas\n• Tanlangan komplekt mijoz imzosi bilan tasdiqlanadi",
+      "isStop": false,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Jiklyor Ø",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "mm",
+          "minValue": 0.8,
+          "maxValue": 4,
+          "limitMode": "NOTE"
+        },
+        {
+          "name": "Впрыск turi",
+          "required": true,
+          "kind": "SELECT",
+          "options": [
+            "MPI",
+            "Turbo",
+            "GDI",
+            "FSI"
+          ],
+          "expectedText": null,
+          "limitMode": "HARD"
+        }
+      ],
+      "photoSlots": [
+        {
+          "code": "P04",
+          "label": "Komplekt + seriya"
+        }
+      ]
+    },
+    {
+      "name": "Ballon va kronshteyn",
+      "description": null,
+      "requirements": "• Ballon pasporti: sana, sertifikat, освид. muddati\n• Kronshteyn FAQAT kuzov kuchlanish elementiga\n• Mahkamlashdan so'ng lyuft bo'lmasligi shart",
+      "isStop": false,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Tortish momenti",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "Nm",
+          "minValue": 15,
+          "maxValue": 45,
+          "limitMode": "NOTE"
+        },
+        {
+          "name": "Lyuft bormi?",
+          "required": true,
+          "kind": "BOOLEAN",
+          "expectedValue": 0,
+          "limitMode": "HARD"
+        }
+      ],
+      "photoSlots": [
+        {
+          "code": "P05",
+          "label": "Kronshteyn mahkamlangani"
+        }
+      ]
+    },
+    {
+      "name": "Multiklapan va germetik quticha",
+      "description": null,
+      "requirements": "• 80% to'ldirish cheklovchisi amalda tekshiriladi\n• Germetik quticha to'liq o'tkaziladi va germetiklanadi\n• Ventilyatsiya: 2 shlang, pastga, ezilmagan",
+      "isStop": true,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Ventilyatsiya shlang soni",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "ta",
+          "minValue": 2,
+          "maxValue": 2,
+          "limitMode": "HARD"
+        },
+        {
+          "name": "80% cheklovchi ishladimi?",
+          "required": true,
+          "kind": "BOOLEAN",
+          "expectedValue": 1,
+          "limitMode": "HARD"
+        }
+      ],
+      "photoSlots": [
+        {
+          "code": "P06",
+          "label": "Multiklapan"
+        },
+        {
+          "code": "P07",
+          "label": "Ventilyatsiya chiqishi"
+        }
+      ]
+    },
+    {
+      "name": "ВЗУ — to'ldirish shtutseri",
+      "description": null,
+      "requirements": "• Kuzov kesilgan joy ALBATTA antikorroziya bilan\n• ВЗУ mustahkam asosga mahkamlanadi\n• Teskari klapan va zapravka burchagi amalda sinaladi",
+      "isStop": false,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Joylashuvi",
+          "required": true,
+          "kind": "SELECT",
+          "options": [
+            "Lyuk ichi",
+            "Zadniy bamper",
+            "Himoyalangan qism"
+          ],
+          "expectedText": null,
+          "limitMode": "HARD"
+        },
+        {
+          "name": "Antikor ishlov berildimi?",
+          "required": true,
+          "kind": "BOOLEAN",
+          "expectedValue": 1,
+          "limitMode": "HARD"
+        }
+      ],
+      "photoSlots": [
+        {
+          "code": "P08",
+          "label": "ВЗУ va antikor ishlov"
+        }
+      ]
+    },
+    {
+      "name": "Yuqori bosim magistrali",
+      "description": null,
+      "requirements": "• Faqat sertifikatlangan mis/termoplastik trubka\n• Vыхлопдан minimal masofa yoki issiqlik ekrani\n• Salon ichidan o'tkazish TAQIQLANADI",
+      "isStop": false,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Klipsa qadami",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "sm",
+          "minValue": 20,
+          "maxValue": 60,
+          "limitMode": "NOTE"
+        }
+      ],
+      "photoSlots": [
+        {
+          "code": "P09",
+          "label": "Magistral yo'li (2 rakurs)"
+        }
+      ]
+    },
+    {
+      "name": "Reduktor-bug'latgich",
+      "description": null,
+      "requirements": "• Reduktor kengayish bachogidan PASTDA o'rnatiladi\n• Tosol dvigatel ASOSIY konturidan olinadi — pechkadan EMAS\n• Ishchi bosim sozlanadi va o'lchab yoziladi",
+      "isStop": false,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Ishchi bosim",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "bar",
+          "minValue": 0.9,
+          "maxValue": 1.4,
+          "limitMode": "NOTE"
+        },
+        {
+          "name": "Tosol konturi",
+          "required": true,
+          "kind": "SELECT",
+          "options": [
+            "Asosiy",
+            "Pechka"
+          ],
+          "expectedText": "Asosiy",
+          "limitMode": "HARD"
+        }
+      ],
+      "photoSlots": [
+        {
+          "code": "P10",
+          "label": "Reduktor va tosol ulanishi"
+        }
+      ]
+    },
+    {
+      "name": "Forsunka bloki va shtutserlar",
+      "description": null,
+      "requirements": "• Shtutserlar benzin forsunkasiga yaqin, bir xil masofada\n• Kollektor ichi metall qirindidan MAJBURIY tozalanadi\n• Shlanglar TENG uzunlikda va imkon qadar qisqa",
+      "isStop": false,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Shlang uzunligi (o'rtacha)",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "sm",
+          "minValue": 5,
+          "maxValue": 60,
+          "limitMode": "NOTE"
+        }
+      ],
+      "photoSlots": []
+    },
+    {
+      "name": "Elektr provodka va datchiklar",
+      "description": null,
+      "requirements": "• Massa kuzovning toza metalliga ulanadi\n• Ijobiy sim predoxranitel orqali\n• Barcha simlar gofrada va mahkamlangan",
+      "isStop": false,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Predoxranitel nominali",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "A",
+          "minValue": 3,
+          "maxValue": 20,
+          "limitMode": "NOTE"
+        }
+      ],
+      "photoSlots": []
+    },
+    {
+      "name": "Опрессовка — germetiklik testi",
+      "description": null,
+      "requirements": "• Test ISHCHI BOSIMDA o'tkaziladi\n• Elektron detektor + sovunli eritma BIRGALIKDA\n• Bosim tushishi 0 bo'lishi shart — aks holda ish davom etmaydi",
+      "isStop": true,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Test bosimi",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "bar",
+          "minValue": 0.9,
+          "maxValue": 1.6,
+          "limitMode": "HARD"
+        },
+        {
+          "name": "Bosim tushishi",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "bar",
+          "minValue": 0,
+          "maxValue": 0,
+          "limitMode": "HARD"
+        }
+      ],
+      "photoSlots": [
+        {
+          "code": "P11",
+          "label": "Detektor / опрессовка"
+        }
+      ]
+    },
+    {
+      "name": "Dasturlash va kalibrovka",
+      "description": null,
+      "requirements": "• Modelga mos proshivka va bazaviy karta yuklanadi\n• Avtokalibrovka + qo'lda: salt, o'rta, to'liq yuklama\n• Korreksiya chegaradan chiqsa — sabab jiklyor yoki reduktorda",
+      "isStop": false,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Korreksiya",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "%",
+          "minValue": -15,
+          "maxValue": 15,
+          "limitMode": "NOTE"
+        },
+        {
+          "name": "ЭБУ versiyasi",
+          "required": true,
+          "kind": "TEXT"
+        }
+      ],
+      "photoSlots": [
+        {
+          "code": "P12",
+          "label": "Kalibrovka kartasi ekrani"
+        }
+      ]
+    },
+    {
+      "name": "Test-drayv va topshirish",
+      "description": null,
+      "requirements": "• Sovuq start → issiqlash → gazga o'tish → to'liq yuklama\n• Test-drayvdan so'ng skaner: yangi xato kodlari yo'qligi\n• Mijozga instruktaj va CRM yozuvi",
+      "isStop": true,
+      "riskWeight": 0,
+      "requiredPhotos": 0,
+      "measurements": [
+        {
+          "name": "Test-drayv masofasi",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "km",
+          "minValue": 3,
+          "maxValue": 200,
+          "limitMode": "NOTE"
+        },
+        {
+          "name": "Yangi xato kodlari soni",
+          "required": true,
+          "kind": "NUMBER",
+          "unit": "ta",
+          "minValue": 0,
+          "maxValue": 0,
+          "limitMode": "HARD"
+        }
+      ],
+      "photoSlots": []
+    }
+  ]
+}

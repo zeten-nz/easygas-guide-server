@@ -167,6 +167,62 @@ export async function linkStopRejectionRisk(
 }
 
 /**
+ * Records a technician-accepted deviation (a NOTE-mode measurement outside its
+ * rule, submitted WITH a justification note) as a risk — prototype flag F9
+ * "O'lchov chegaradan tashqarida". Called INSIDE the step-completion
+ * transaction, so the answer and its risk record land together or not at all.
+ * Scored HIGH by the v1 matrix (2×4): visible to quality review but not
+ * blocking — the note is the technician's mitigation statement. Like every
+ * risk it fails closed (RISK_POLICY_NOT_APPROVED) without an approved matrix.
+ */
+export async function linkMeasurementDeviationRisk(
+  trx: Knex.Transaction,
+  args: {
+    jobId: number;
+    cycle: number;
+    jobStepId: number;
+    attempt: number;
+    actorId: number;
+    responsibleUserId: number | null;
+    stepName: string;
+    deviations: string[];
+    note: string;
+  },
+  meta: RequestMeta,
+): Promise<void> {
+  const assessment = await assessRisk(trx, { severity: 2, likelihood: 4, source: 'MEASUREMENT_OUT_OF_RANGE' });
+  const [id] = await trx('risk_events').insert({
+    job_id: args.jobId,
+    cycle: args.cycle,
+    job_step_id: args.jobStepId,
+    attempt: args.attempt,
+    hazard: 'MEASUREMENT_OUT_OF_RANGE',
+    description: `"${args.stepName}": ${args.deviations.join('; ')}. Izoh: ${args.note}`.slice(0, 1000),
+    severity: 2,
+    likelihood: 4,
+    score: assessment.score,
+    level: assessment.level,
+    blocking: assessment.blocking,
+    matrix_version: assessment.matrixVersion,
+    source: 'MEASUREMENT_OUT_OF_RANGE',
+    status: 'OPEN',
+    created_by: args.actorId,
+    responsible_user_id: args.responsibleUserId,
+  });
+  await logAudit(
+    {
+      userId: args.actorId,
+      action: 'RISK_CREATED',
+      entityType: 'risk_event',
+      entityId: id,
+      newValue: { jobId: args.jobId, cycle: args.cycle, source: 'MEASUREMENT_OUT_OF_RANGE', level: assessment.level },
+      ...meta,
+    },
+    trx,
+  );
+}
+
+/**
  * Resolves the open STOP-linked risk when a STOP is APPROVED after correction
  * (called INSIDE the STOP-approve transaction). The approved STOP decision is
  * the mitigation evidence.

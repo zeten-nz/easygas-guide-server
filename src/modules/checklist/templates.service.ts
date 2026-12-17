@@ -3,7 +3,8 @@ import { db } from '../../config/database';
 import { ApiError } from '../../utils/errors';
 import { logAudit } from '../audit/audit.service';
 import type { AuthUser } from '../../types/auth';
-import type { CreateTemplateInput, MeasurementDefInput, StepInput } from './templates.validators';
+import type { CreateTemplateInput, MeasurementDefInput, PhotoSlotInput, StepInput } from './templates.validators';
+import { kindOf, limitModeOf, optionsOf, type LimitMode, type MeasurementKind } from './measurement-rules';
 
 interface RequestMeta {
   ip: string | null;
@@ -15,11 +16,23 @@ export type VersionStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export interface MeasurementDefDetail {
   id: number;
   name: string;
+  kind: MeasurementKind;
   unit: string;
   minValue: number | null;
   maxValue: number | null;
   expectedValue: number | null;
+  /** SELECT only: the allowed answers. */
+  options: string[] | null;
+  /** SELECT only: the answer that counts as in range (null = any). */
+  expectedText: string | null;
+  limitMode: LimitMode;
   required: boolean;
+}
+
+export interface PhotoSlotDetail {
+  id: number;
+  code: string;
+  label: string;
 }
 
 export interface StepDetail {
@@ -32,6 +45,8 @@ export interface StepDetail {
   riskWeight: number;
   requiredPhotos: number;
   measurements: MeasurementDefDetail[];
+  /** Named required photos; when non-empty, requiredPhotos === photoSlots.length. */
+  photoSlots: PhotoSlotDetail[];
 }
 
 export interface VersionDetail {
@@ -73,13 +88,19 @@ function toDecimal(v: unknown): number | null {
 }
 
 export function toMeasurementDetail(row: Record<string, unknown>): MeasurementDefDetail {
+  const def = row as never;
+  const kind = kindOf(def);
   return {
     id: row.id as number,
     name: row.name as string,
+    kind,
     unit: row.unit as string,
     minValue: toDecimal(row.min_value),
     maxValue: toDecimal(row.max_value),
     expectedValue: toDecimal(row.expected_value),
+    options: kind === 'SELECT' ? optionsOf(def) : null,
+    expectedText: (row.expected_text as string | null) ?? null,
+    limitMode: limitModeOf(def),
     required: Boolean(row.required),
   };
 }
@@ -92,6 +113,16 @@ export async function loadStepsWithMeasurements(
   const steps = await conn('checklist_steps').whereIn('version_id', versionIds).orderBy(['version_id', 'sort_order']);
   const stepIds = steps.map((s: { id: number }) => s.id);
   const measurements = stepIds.length > 0 ? await conn('checklist_step_measurements').whereIn('step_id', stepIds).orderBy('id') : [];
+  const slots =
+    stepIds.length > 0
+      ? await conn('checklist_step_photo_slots').whereIn('step_id', stepIds).orderBy(['step_id', 'sort_order'])
+      : [];
+  const slotsByStep = new Map<number, PhotoSlotDetail[]>();
+  for (const sl of slots) {
+    const list = slotsByStep.get(sl.step_id) ?? [];
+    list.push({ id: sl.id, code: sl.code, label: sl.label });
+    slotsByStep.set(sl.step_id, list);
+  }
 
   const byStep = new Map<number, MeasurementDefDetail[]>();
   for (const m of measurements) {
@@ -113,6 +144,7 @@ export async function loadStepsWithMeasurements(
       riskWeight: s.risk_weight,
       requiredPhotos: s.required_photos,
       measurements: byStep.get(s.id) ?? [],
+      photoSlots: slotsByStep.get(s.id) ?? [],
     });
     byVersion.set(s.version_id, list);
   }
@@ -285,11 +317,24 @@ export async function createVersion(actor: AuthUser, templateId: number, meta: R
           await trx('checklist_step_measurements').insert({
             step_id: newStepId,
             name: def.name,
+            kind: def.kind,
             unit: def.unit,
             min_value: def.min_value,
             max_value: def.max_value,
             expected_value: def.expected_value,
+            options: def.options == null ? null : JSON.stringify(optionsOf(def)),
+            expected_text: def.expected_text,
+            limit_mode: def.limit_mode,
             required: def.required,
+          });
+        }
+        const slots = await trx('checklist_step_photo_slots').where({ step_id: step.id }).orderBy('sort_order');
+        for (const slot of slots) {
+          await trx('checklist_step_photo_slots').insert({
+            step_id: newStepId,
+            sort_order: slot.sort_order,
+            code: slot.code,
+            label: slot.label,
           });
         }
       }
@@ -330,20 +375,44 @@ async function insertMeasurements(trx: Knex.Transaction, stepId: number, defs: M
     await trx('checklist_step_measurements').insert({
       step_id: stepId,
       name: def.name,
+      kind: def.kind,
       unit: def.unit,
       min_value: def.minValue ?? null,
       max_value: def.maxValue ?? null,
       expected_value: def.expectedValue ?? null,
+      options: def.options ? JSON.stringify(def.options) : null,
+      expected_text: def.expectedText ?? null,
+      limit_mode: def.limitMode,
       required: def.required,
     });
   }
+}
+
+async function insertPhotoSlots(trx: Knex.Transaction, stepId: number, slots: PhotoSlotInput[]) {
+  for (let i = 0; i < slots.length; i += 1) {
+    await trx('checklist_step_photo_slots').insert({
+      step_id: stepId,
+      sort_order: i + 1,
+      code: slots[i].code,
+      label: slots[i].label,
+    });
+  }
+}
+
+/** Service input: photo slots are optional for internal callers (seeds, fixtures). */
+type StepServiceInput = Omit<StepInput, 'photoSlots'> & { photoSlots?: PhotoSlotInput[] };
+
+/** Named slots ARE the photo requirement when present. */
+function requiredPhotosOf(input: StepServiceInput): number {
+  const slots = input.photoSlots ?? [];
+  return slots.length > 0 ? slots.length : input.requiredPhotos;
 }
 
 export async function addStep(
   actor: AuthUser,
   templateId: number,
   versionId: number,
-  input: StepInput,
+  input: StepServiceInput,
   meta: RequestMeta,
 ): Promise<TemplateDetail> {
   await db.transaction(async (trx) => {
@@ -360,9 +429,10 @@ export async function addStep(
       requirements: input.requirements ?? null,
       is_stop: input.isStop,
       risk_weight: input.riskWeight,
-      required_photos: input.requiredPhotos,
+      required_photos: requiredPhotosOf(input),
     });
     await insertMeasurements(trx, stepId as number, input.measurements);
+    await insertPhotoSlots(trx, stepId as number, input.photoSlots ?? []);
 
     await logAudit(
       {
@@ -385,7 +455,7 @@ export async function updateStep(
   templateId: number,
   versionId: number,
   stepId: number,
-  input: StepInput,
+  input: StepServiceInput,
   meta: RequestMeta,
 ): Promise<TemplateDetail> {
   await db.transaction(async (trx) => {
@@ -399,13 +469,15 @@ export async function updateStep(
       requirements: input.requirements ?? null,
       is_stop: input.isStop,
       risk_weight: input.riskWeight,
-      required_photos: input.requiredPhotos,
+      required_photos: requiredPhotosOf(input),
       updated_at: trx.fn.now(),
     });
     // Draft-only editing: replacing definitions is safe — no execution rows
-    // can reference a DRAFT version's measurements.
+    // (measurements or slot-bound photos) can reference a DRAFT version.
     await trx('checklist_step_measurements').where({ step_id: stepId }).del();
     await insertMeasurements(trx, stepId, input.measurements);
+    await trx('checklist_step_photo_slots').where({ step_id: stepId }).del();
+    await insertPhotoSlots(trx, stepId, input.photoSlots ?? []);
 
     await logAudit(
       {
@@ -435,7 +507,7 @@ export async function deleteStep(
     const step = await trx('checklist_steps').where({ id: stepId, version_id: versionId }).first();
     if (!step) throw ApiError.notFound('Bosqich topilmadi');
 
-    await trx('checklist_steps').where({ id: stepId }).del(); // measurements cascade
+    await trx('checklist_steps').where({ id: stepId }).del(); // measurements + photo slots cascade
     // Renormalize ordering to 1..N so sequence stays deterministic.
     const remaining = await trx('checklist_steps').where({ version_id: versionId }).orderBy('sort_order');
     for (let i = 0; i < remaining.length; i += 1) {

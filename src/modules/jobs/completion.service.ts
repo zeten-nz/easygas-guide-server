@@ -10,6 +10,7 @@ import { StorageError } from '../../storage/storage.provider';
 import { inspectImage } from '../../utils/image';
 import { logger } from '../../utils/logger';
 import { countOpenBlockingRisks } from '../risk/risk.service';
+import { evaluateMeasurement, kindOf, limitModeOf } from '../checklist/measurement-rules';
 import { assertRiskPolicyApproved } from '../risk/risk-policy.service';
 import { currentSummaryDigest, buildCompletionSnapshot, buildSignableSummary, getCompletionSnapshot, SUMMARY_SCHEMA_VERSION, SNAPSHOT_SCHEMA_VERSION } from '../completion/summary.service';
 import type { AuthUser } from '../../types/auth';
@@ -63,9 +64,6 @@ export interface CompletionReadiness {
   };
 }
 
-function toThousandths(v: number): number {
-  return Math.round(v * 1000);
-}
 
 /**
  * §22 single completion gate — the ONE place that decides whether a job may
@@ -151,7 +149,33 @@ export async function validateJobCompletion(jobId: number, trx?: Knex.Transactio
   // 2. §22 photo re-verification: only READY evidence of the relevant attempt
   //    counts (Phase 10B) — PENDING/FAILED rows never satisfy completion, and a
   //    rejected attempt's evidence never counts (Phase 7 semantics).
-  for (const s of steps.filter((x: any) => x.required_photos > 0)) {
+  //    Steps with NAMED slots need one READY photo per slot.
+  const templateStepIdsForSlots = steps.map((s: any) => s.step_id);
+  const slotRows =
+    templateStepIdsForSlots.length > 0
+      ? await conn('checklist_step_photo_slots').whereIn('step_id', templateStepIdsForSlots).orderBy('sort_order')
+      : [];
+  const slotsByStep = new Map<number, { id: number; code: string; label: string }[]>();
+  for (const sl of slotRows) slotsByStep.set(sl.step_id, [...(slotsByStep.get(sl.step_id) ?? []), sl]);
+
+  for (const s of steps.filter((x: any) => slotsByStep.has(x.step_id))) {
+    const covered = new Set(
+      (await conn('job_photos')
+        .where({ job_step_id: s.id, attempt: relevantAttempt(s.id), status: 'READY' })
+        .whereNotNull('slot_id')
+        .pluck('slot_id')) as number[],
+    );
+    const missing = slotsByStep.get(s.step_id)!.filter((sl) => !covered.has(sl.id));
+    if (missing.length > 0) {
+      conditions.photos = false;
+      reasons.push({
+        code: 'REQUIRED_PHOTOS_MISSING',
+        message: `"${s.name}": yetishmayotgan rasmlar — ${missing.map((sl) => `${sl.code} ${sl.label}`).join(', ')}`,
+      });
+    }
+  }
+
+  for (const s of steps.filter((x: any) => x.required_photos > 0 && !slotsByStep.has(x.step_id))) {
     const [{ c }] = (await conn('job_photos')
       .where({ job_step_id: s.id, attempt: relevantAttempt(s.id), status: 'READY' })
       .count({ c: '*' })) as [{ c: number | string }];
@@ -165,8 +189,10 @@ export async function validateJobCompletion(jobId: number, trx?: Knex.Transactio
   }
 
   // 3. §22 measurement re-verification: every required rule has a stored value
-  //    for the relevant attempt AND the value still satisfies the inclusive
-  //    min/max bounds (integer-thousandth comparison — no raw floats).
+  //    for the relevant attempt AND the value still satisfies its rule (shared
+  //    measurement-rules evaluator). A NOTE-mode deviation was accepted at step
+  //    time with a justification note and its own risk record, so it passes here;
+  //    a HARD-mode rule must still hold.
   const templateStepIds = steps.map((s: any) => s.step_id);
   const defs =
     templateStepIds.length > 0
@@ -174,7 +200,7 @@ export async function validateJobCompletion(jobId: number, trx?: Knex.Transactio
       : [];
   const values =
     stepIds.length > 0 ? await conn('step_measurements').whereIn('job_step_id', stepIds) : [];
-  const valueByKey = new Map<string, { value: unknown }>();
+  const valueByKey = new Map<string, { value: unknown; value_text: string | null }>();
   for (const v of values) valueByKey.set(`${v.job_step_id}:${v.measurement_id}:${v.attempt}`, v);
 
   for (const s of steps) {
@@ -189,14 +215,16 @@ export async function validateJobCompletion(jobId: number, trx?: Knex.Transactio
         });
         continue;
       }
-      const v = toThousandths(Number(row.value));
-      const min = def.min_value != null ? toThousandths(Number(def.min_value)) : null;
-      const max = def.max_value != null ? toThousandths(Number(def.max_value)) : null;
-      if ((min !== null && v < min) || (max !== null && v > max)) {
+      const result = evaluateMeasurement(def, {
+        value: row.value == null ? null : Number(row.value),
+        valueText: row.value_text ?? null,
+      });
+      if (!result.ok || (!result.withinRange && limitModeOf(def) === 'HARD')) {
         conditions.measurements = false;
+        const shown = kindOf(def) === 'NUMBER' ? `${Number(row.value)} ${def.unit}` : String(row.value_text ?? row.value);
         reasons.push({
           code: 'INVALID_MEASUREMENT',
-          message: `"${s.name}" — "${def.name}" qiymati chegaradan tashqarida (${Number(row.value)} ${def.unit})`,
+          message: `"${s.name}" — "${def.name}" qiymati chegaradan tashqarida (${shown})`,
         });
       }
     }

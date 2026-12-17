@@ -28,10 +28,17 @@ const completeSchema = z.object({
   note: z.string().trim().max(1000).nullable().optional(),
   measurements: z
     .array(
-      z.object({
-        measurementId: z.number().int().positive(),
-        value: z.number().finite(),
-      }),
+      z
+        .object({
+          measurementId: z.number().int().positive(),
+          // NUMBER, and BOOLEAN as 1/0
+          value: z.number().finite().nullable().optional(),
+          // SELECT option or TEXT answer
+          valueText: z.string().trim().max(500).nullable().optional(),
+        })
+        .refine((m) => m.value != null || (m.valueText != null && m.valueText !== ''), {
+          message: 'Qiymat kiritilishi shart',
+        }),
     )
     .max(20)
     .optional()

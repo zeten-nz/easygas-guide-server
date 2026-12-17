@@ -3260,15 +3260,25 @@
                     "items": {
                       "type": "object",
                       "required": [
-                        "measurementId",
-                        "value"
+                        "measurementId"
                       ],
+                      "description": "NUMBER/BOOLEAN answers use value (BOOLEAN: 1 = yes, 0 = no); SELECT/TEXT answers use valueText.",
                       "properties": {
                         "measurementId": {
                           "type": "integer"
                         },
                         "value": {
-                          "type": "number"
+                          "type": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "valueText": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 500
                         }
                       }
                     }
@@ -3650,6 +3660,10 @@
                     "type": "string",
                     "format": "binary",
                     "description": "image/jpeg, image/png, or image/webp."
+                  },
+                  "slotId": {
+                    "type": "integer",
+                    "description": "Named photo slot of this step the photo satisfies. Required when the step defines photo slots."
                   }
                 }
               }
@@ -4724,12 +4738,19 @@
                     "type": "integer"
                   },
                   "requiredPhotos": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "Ignored when photoSlots is non-empty (slot count is the requirement)."
                   },
                   "measurements": {
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/MeasurementInput"
+                    }
+                  },
+                  "photoSlots": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PhotoSlotInput"
                     }
                   }
                 }
@@ -4819,12 +4840,19 @@
                     "type": "integer"
                   },
                   "requiredPhotos": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "Ignored when photoSlots is non-empty (slot count is the requirement)."
                   },
                   "measurements": {
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/MeasurementInput"
+                    }
+                  },
+                  "photoSlots": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PhotoSlotInput"
                     }
                   }
                 }
@@ -8147,20 +8175,40 @@
           }
         }
       },
+      "MeasurementKind": {
+        "type": "string",
+        "enum": [
+          "NUMBER",
+          "BOOLEAN",
+          "SELECT",
+          "TEXT"
+        ],
+        "description": "NUMBER: unit + min/max. BOOLEAN: expectedValue 1/0. SELECT: options + expectedText. TEXT: free text."
+      },
+      "LimitMode": {
+        "type": "string",
+        "enum": [
+          "HARD",
+          "NOTE"
+        ],
+        "description": "HARD: an out-of-rule answer blocks the step. NOTE: allowed with a step note; raises a MEASUREMENT_OUT_OF_RANGE risk."
+      },
       "MeasurementInput": {
         "type": "object",
-        "description": "Measurement definition supplied when authoring a template step.",
+        "description": "Measurement definition supplied when authoring a template step. Fields that do not apply to the kind are dropped.",
         "required": [
-          "name",
-          "unit",
-          "required"
+          "name"
         ],
         "properties": {
           "name": {
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/MeasurementKind"
+          },
           "unit": {
-            "type": "string"
+            "type": "string",
+            "description": "Required for NUMBER."
           },
           "minValue": {
             "type": [
@@ -8180,8 +8228,65 @@
               "null"
             ]
           },
+          "options": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "SELECT only, at least 2 distinct values."
+          },
+          "expectedText": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SELECT only: must be one of options."
+          },
+          "limitMode": {
+            "$ref": "#/components/schemas/LimitMode"
+          },
           "required": {
             "type": "boolean"
+          }
+        }
+      },
+      "PhotoSlotInput": {
+        "type": "object",
+        "required": [
+          "code",
+          "label"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 20,
+            "description": "Short code, unique within the step (e.g. P02)."
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 150
+          }
+        }
+      },
+      "PhotoSlot": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "label"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
           }
         }
       },
@@ -8190,7 +8295,9 @@
         "required": [
           "id",
           "name",
+          "kind",
           "unit",
+          "limitMode",
           "required"
         ],
         "properties": {
@@ -8200,6 +8307,9 @@
           "name": {
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/MeasurementKind"
+          },
           "unit": {
             "type": "string"
           },
@@ -8220,6 +8330,24 @@
               "number",
               "null"
             ]
+          },
+          "options": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "expectedText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limitMode": {
+            "$ref": "#/components/schemas/LimitMode"
           },
           "required": {
             "type": "boolean"
@@ -8272,6 +8400,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/MeasurementDef"
+            }
+          },
+          "photoSlots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhotoSlot"
             }
           }
         }
@@ -8370,6 +8504,12 @@
                   "null"
                 ]
               },
+              "submittedText": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "isWithinRange": {
                 "type": [
                   "boolean",
@@ -8445,6 +8585,12 @@
           },
           "attempt": {
             "type": "integer"
+          },
+          "slotId": {
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "originalName": {
             "type": "string"
@@ -8570,6 +8716,27 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/StepPhoto"
+            }
+          },
+          "photoSlots": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/PhotoSlot"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "covered"
+                  ],
+                  "properties": {
+                    "covered": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
             }
           },
           "photoProgress": {
