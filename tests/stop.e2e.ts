@@ -448,6 +448,9 @@ async function run(): Promise<void> {
         measurements: [{ measurementId: steps[1].measurements[0].id, value: 1.1 }],
       });
       assert.equal(sub.status, 200, JSON.stringify(sub.body));
+      // The checklist tells the UI who alone may decide, so other masters get no buttons.
+      const view = await http('GET', `/api/v1/jobs/${jobId}/checklist`, { cookie: masterACookie });
+      assert.equal(view.body.checklist.steps[1].stopApproval.teamMasterId, fx.ids.masterA2);
 
       const wrong = await http('POST', `/api/v1/jobs/${jobId}/stop/approve`, { cookie: masterACookie });
       assert.equal(wrong.status, 403, JSON.stringify(wrong.body));
@@ -469,6 +472,8 @@ async function run(): Promise<void> {
       );
       await db('users').where({ id: fx.ids.masterA2 }).update({ status: 'BLOCKED' });
       try {
+        const freed = await http('GET', `/api/v1/jobs/${second.jobId}/checklist`, { cookie: masterACookie });
+        assert.equal(freed.body.checklist.steps[1].stopApproval.teamMasterId, null, 'blocked master no longer binds');
         const fallback = await http('POST', `/api/v1/jobs/${second.jobId}/stop/approve`, { cookie: masterACookie });
         assert.equal(fallback.status, 200, JSON.stringify(fallback.body));
       } finally {

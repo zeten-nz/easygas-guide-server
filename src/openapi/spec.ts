@@ -3500,6 +3500,7 @@ export const openapiSpec = {
           status: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] },
           attempt: { type: 'integer' },
           submittedById: { type: 'integer' },
+          teamMasterId: { type: ['integer', 'null'], description: 'Linked master who alone may decide this PENDING STOP; null = any branch master.' },
           submittedByName: { type: 'string' },
           submittedAt: { type: 'string', format: 'date-time' },
           decidedByName: { type: ['string', 'null'] },

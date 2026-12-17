@@ -3,6 +3,7 @@ import { ApiError } from '../../utils/errors';
 import { logAudit } from '../audit/audit.service';
 import { jobsBranchScope } from '../../rbac/permissions';
 import { canExecuteJob } from '../jobs/assignment.service';
+import { activeTeamMasterId } from './team';
 import { isWorkable, workingStatus } from '../jobs/job-cycle';
 import { loadStepsWithMeasurements, type StepDetail } from './templates.service';
 import { evaluateMeasurement, kindOf, limitModeOf } from './measurement-rules';
@@ -36,6 +37,8 @@ export interface StepStopApprovalInfo {
   attempt: number;
   /** Lets the client hide decision buttons from the submitter (four-eyes). */
   submittedById: number;
+  /** The submitter's linked master who alone may decide (null = any branch master). */
+  teamMasterId: number | null;
   submittedByName: string;
   submittedAt: Date;
   decidedByName: string | null;
@@ -118,7 +121,7 @@ async function loadScopedJob(actor: AuthUser, jobId: number) {
 // ---------------------------------------------------------------------------
 
 export async function getJobChecklist(actor: AuthUser, jobId: number): Promise<JobChecklistView | null> {
-  await loadScopedJob(actor, jobId);
+  const job = await loadScopedJob(actor, jobId);
 
   const checklist = await db('job_checklists')
     .select(
@@ -205,6 +208,7 @@ export async function getJobChecklist(actor: AuthUser, jobId: number): Promise<J
         status: a.status,
         attempt: a.attempt,
         submittedById: a.submitted_by,
+        teamMasterId: a.status === 'PENDING' ? await activeTeamMasterId(db, a.submitted_by, job.branch_id) : null,
         submittedByName: `${a.sub_first} ${a.sub_last}`,
         submittedAt: a.submitted_at,
         decidedByName: a.dec_first ? `${a.dec_first} ${a.dec_last}` : null,

@@ -5,6 +5,7 @@ import { logAudit } from '../audit/audit.service';
 import { jobsBranchScope } from '../../rbac/permissions';
 import { workingStatus } from '../jobs/job-cycle';
 import { STEP_DONE_STATUSES } from './execution.service';
+import { activeTeamMasterId } from './team';
 import { linkStopRejectionRisk, resolveStopRisk } from '../risk/risk.service';
 import type { AuthUser } from '../../types/auth';
 
@@ -113,22 +114,9 @@ async function lockPendingStop(trx: Knex.Transaction, actor: AuthUser, jobId: nu
     );
   }
 
-  // Team structure: an USTA linked to a MASTER (by RAHBAR/ADMIN) is supervised
-  // by that master only — other masters cannot decide their STOP checkpoints.
-  // The rule binds only while the linked master can actually act (ACTIVE, not
-  // deleted, still a MASTER of the job's branch); otherwise the STOP would be
-  // stuck forever, so any branch master may decide (four-eyes still applies).
-  const linked = await trx('users as u')
-    .select('m.id as master_id')
-    .join('users as m', 'm.id', 'u.master_id')
-    .join('roles as r', 'r.id', 'm.role_id')
-    .where('u.id', approval.submitted_by)
-    .where('m.status', 'ACTIVE')
-    .whereNull('m.deleted_at')
-    .where('r.code', 'MASTER')
-    .where('m.branch_id', job.branch_id)
-    .first();
-  if (linked && linked.master_id !== actor.id) {
+  // Team structure (see team.ts): a linked USTA's STOP is decided by their master.
+  const teamMasterId = await activeTeamMasterId(trx, approval.submitted_by, job.branch_id);
+  if (teamMasterId !== null && teamMasterId !== actor.id) {
     throw ApiError.forbidden(
       "Bu ustaning STOP bosqichini faqat unga biriktirilgan Master tasdiqlaydi",
       'STOP_NOT_YOUR_TEAM',

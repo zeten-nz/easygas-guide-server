@@ -8724,6 +8724,13 @@
           "submittedById": {
             "type": "integer"
           },
+          "teamMasterId": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Linked master who alone may decide this PENDING STOP; null = any branch master."
+          },
           "submittedByName": {
             "type": "string"
           },
