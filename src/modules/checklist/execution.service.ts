@@ -5,6 +5,8 @@ import { jobsBranchScope } from '../../rbac/permissions';
 import { canExecuteJob } from '../jobs/assignment.service';
 import { isWorkable, workingStatus } from '../jobs/job-cycle';
 import { loadStepsWithMeasurements, type StepDetail } from './templates.service';
+import { evaluateMeasurement, kindOf, limitModeOf } from './measurement-rules';
+import { linkMeasurementDeviationRisk } from '../risk/risk.service';
 import type { AuthUser } from '../../types/auth';
 
 interface RequestMeta {
@@ -23,7 +25,10 @@ export const STEP_DONE_STATUSES: JobStepStatus[] = ['COMPLETED', 'APPROVED'];
 
 export interface SubmittedMeasurement {
   measurementId: number;
-  value: number;
+  /** NUMBER answers, and BOOLEAN as 1 (yes) / 0 (no). */
+  value?: number | null;
+  /** SELECT (the chosen option) and TEXT answers. */
+  valueText?: string | null;
 }
 
 export interface StepStopApprovalInfo {
@@ -39,6 +44,8 @@ export interface StepStopApprovalInfo {
 export interface StepPhotoInfo {
   id: number;
   attempt: number;
+  /** The named slot this photo was taken for (null for unnamed evidence). */
+  slotId: number | null;
   originalName: string;
   mimeType: string;
   sizeBytes: number;
@@ -59,8 +66,11 @@ export interface JobStepView {
   requiredPhotos: number;
   measurements: (StepDetail['measurements'][number] & {
     submittedValue: number | null;
+    submittedText: string | null;
     isWithinRange: boolean | null;
   })[];
+  /** Named photo slots with whether the CURRENT attempt already covers each. */
+  photoSlots: (StepDetail['photoSlots'][number] & { covered: boolean })[];
   status: JobStepStatus;
   note: string | null;
   completedByName: string | null;
@@ -137,7 +147,7 @@ export async function getJobChecklist(actor: AuthUser, jobId: number): Promise<J
     jobStepIds.length > 0
       ? await db('step_measurements').whereIn('job_step_id', jobStepIds).orderBy('attempt', 'desc')
       : [];
-  const valueByKey = new Map<string, { value: unknown; is_within_range: number }>();
+  const valueByKey = new Map<string, { value: unknown; value_text: string | null; is_within_range: number }>();
   for (const v of values) {
     const key = `${v.job_step_id}:${v.measurement_id}`;
     if (!valueByKey.has(key)) valueByKey.set(key, v as never);
@@ -157,6 +167,7 @@ export async function getJobChecklist(actor: AuthUser, jobId: number): Promise<J
     list.push({
       id: p.id,
       attempt: p.attempt,
+      slotId: p.slot_id ?? null,
       originalName: p.original_name,
       mimeType: p.mime_type,
       sizeBytes: p.size_bytes,
@@ -210,7 +221,11 @@ export async function getJobChecklist(actor: AuthUser, jobId: number): Promise<J
     // Attempt is a first-class execution column since Phase 9 (§24 correction).
     const currentAttempt = exec?.attempt ?? 1;
     const stepPhotos = exec ? photosByStep.get(exec.id) ?? [] : [];
-    const currentAttemptPhotos = stepPhotos.filter((p) => p.attempt === currentAttempt).length;
+    const currentPhotos = stepPhotos.filter((p) => p.attempt === currentAttempt);
+    const coveredSlots = new Set(currentPhotos.map((p) => p.slotId).filter((id): id is number => id !== null));
+    const photoSlots = ts.photoSlots.map((sl) => ({ ...sl, covered: coveredSlots.has(sl.id) }));
+    const photoHave =
+      photoSlots.length > 0 ? photoSlots.filter((sl) => sl.covered).length : currentPhotos.length;
     return {
       id: exec?.id ?? 0,
       templateStepId: ts.id,
@@ -225,10 +240,12 @@ export async function getJobChecklist(actor: AuthUser, jobId: number): Promise<J
         const submitted = exec ? valueByKey.get(`${exec.id}:${m.id}`) : undefined;
         return {
           ...m,
-          submittedValue: submitted ? Number(submitted.value) : null,
+          submittedValue: submitted && submitted.value != null ? Number(submitted.value) : null,
+          submittedText: submitted?.value_text ?? null,
           isWithinRange: submitted ? Boolean(submitted.is_within_range) : null,
         };
       }),
+      photoSlots,
       status,
       note: exec?.note ?? null,
       completedByName: exec?.first_name ? `${exec.first_name} ${exec.last_name}` : null,
@@ -237,7 +254,7 @@ export async function getJobChecklist(actor: AuthUser, jobId: number): Promise<J
       stopApproval: exec ? approvalByStep.get(exec.id) ?? null : null,
       currentAttempt,
       photos: stepPhotos,
-      photoProgress: { have: currentAttemptPhotos, need: ts.requiredPhotos },
+      photoProgress: { have: photoHave, need: ts.requiredPhotos },
     };
   });
 
@@ -331,9 +348,21 @@ export async function assignChecklist(
 // Sequential completion (§15) with measurement validation (§16)
 // ---------------------------------------------------------------------------
 
-/** Decimal-safe inclusive range check: compares integer thousandths, never raw floats. */
-function toThousandths(v: number): number {
-  return Math.round(v * 1000);
+interface StoredAnswer {
+  measurement_id: number;
+  value: number | null;
+  value_text: string | null;
+  is_within_range: boolean;
+}
+
+/** Audit shape of a stored answer — plain numeric rows keep their historical shape. */
+function auditMeasurement(m: StoredAnswer) {
+  return {
+    id: m.measurement_id,
+    value: m.value,
+    ...(m.value_text !== null ? { valueText: m.value_text } : {}),
+    ...(!m.is_within_range ? { withinRange: false } : {}),
+  };
 }
 
 export async function completeStep(
@@ -390,7 +419,28 @@ export async function completeStep(
     // §19 photo enforcement: the requirement counts REAL photo records of the
     // CURRENT attempt — a rejected attempt's evidence cannot satisfy the
     // corrected attempt, and no client-sent counter is ever trusted.
-    if (jobStep.required_photos > 0) {
+    const slots = (await trx('checklist_step_photo_slots')
+      .where({ step_id: jobStep.step_id })
+      .orderBy('sort_order')) as { id: number; code: string; label: string }[];
+    if (slots.length > 0) {
+      // Named slots: EVERY slot needs its own READY photo of this attempt —
+      // two shots of the odometer cannot stand in for the scanner screen.
+      const covered = new Set(
+        (await trx('job_photos')
+          .where({ job_step_id: jobStep.id, attempt, status: 'READY' })
+          .whereNotNull('slot_id')
+          .pluck('slot_id')) as number[],
+      );
+      const missing = slots.filter((sl) => !covered.has(sl.id));
+      if (missing.length > 0) {
+        throw new ApiError(422, 'PHOTOS_REQUIRED', "Bosqich uchun kerakli foto dalillar yetarli emas", [
+          {
+            field: 'photos',
+            message: `Yetishmayotgan rasmlar: ${missing.map((sl) => `${sl.code} ${sl.label}`).join(', ')}`,
+          },
+        ]);
+      }
+    } else if (jobStep.required_photos > 0) {
       // Phase 10B: only READY evidence counts — PENDING/FAILED uploads never
       // satisfy the requirement.
       const [{ c: photoCount }] = (await trx('job_photos')
@@ -421,37 +471,53 @@ export async function completeStep(
 
     // §16 measurement validation against the template's definitions.
     const defs = await trx('checklist_step_measurements').where({ step_id: jobStep.step_id });
-    const submittedById = new Map(input.measurements.map((m) => [m.measurementId, m.value]));
+    const submittedById = new Map(input.measurements.map((m) => [m.measurementId, m]));
 
     const validationErrors: { field: string; message: string }[] = [];
-    const toStore: { measurement_id: number; value: number; is_within_range: boolean }[] = [];
+    const toStore: StoredAnswer[] = [];
+    // NOTE-mode answers outside the rule: accepted only with a step note, and
+    // each one is recorded as a risk (prototype flag F9).
+    const deviations: string[] = [];
+    const note = input.note?.trim() || null;
 
     for (const def of defs) {
-      const value = submittedById.get(def.id);
-      if (value === undefined) {
+      const submitted = submittedById.get(def.id);
+      const kind = kindOf(def);
+      const answer = {
+        value: kind === 'NUMBER' || kind === 'BOOLEAN' ? submitted?.value ?? null : null,
+        valueText: kind === 'SELECT' || kind === 'TEXT' ? submitted?.valueText?.trim() || null : null,
+      };
+      if (answer.value === null && answer.valueText === null) {
         if (def.required) {
           validationErrors.push({ field: def.name, message: `"${def.name}" o'lchovi kiritilishi shart` });
         }
         continue;
       }
-      const v = toThousandths(value);
-      const min = def.min_value != null ? toThousandths(Number(def.min_value)) : null;
-      const max = def.max_value != null ? toThousandths(Number(def.max_value)) : null;
-      const withinRange = (min === null || v >= min) && (max === null || v <= max);
-      if (!withinRange) {
-        const range = [
-          def.min_value != null ? `min ${Number(def.min_value)}` : null,
-          def.max_value != null ? `max ${Number(def.max_value)}` : null,
-        ]
-          .filter(Boolean)
-          .join(', ');
-        validationErrors.push({
-          field: def.name,
-          message: `"${def.name}" qiymati chegaradan tashqarida (${range} ${def.unit})`,
-        });
+      const result = evaluateMeasurement(def, answer);
+      if (!result.ok) {
+        validationErrors.push({ field: def.name, message: result.message });
         continue;
       }
-      toStore.push({ measurement_id: def.id, value, is_within_range: true });
+      if (!result.withinRange) {
+        if (limitModeOf(def) === 'HARD') {
+          validationErrors.push({ field: def.name, message: result.rangeMessage! });
+          continue;
+        }
+        if (!note) {
+          validationErrors.push({
+            field: def.name,
+            message: `${result.rangeMessage} — davom etish uchun izoh yozish majburiy`,
+          });
+          continue;
+        }
+        deviations.push(result.rangeMessage!);
+      }
+      toStore.push({
+        measurement_id: def.id,
+        value: answer.value,
+        value_text: answer.valueText,
+        is_within_range: result.withinRange,
+      });
     }
 
     // Submitted ids that don't belong to this step are rejected outright.
@@ -471,9 +537,28 @@ export async function completeStep(
         job_step_id: jobStep.id,
         measurement_id: row.measurement_id,
         value: row.value,
+        value_text: row.value_text,
         is_within_range: row.is_within_range,
         attempt,
       });
+    }
+
+    if (deviations.length > 0) {
+      await linkMeasurementDeviationRisk(
+        trx,
+        {
+          jobId,
+          cycle: job.cycle ?? 1,
+          jobStepId: jobStep.id,
+          attempt,
+          actorId: actor.id,
+          responsibleUserId: job.assigned_technician_id ?? null,
+          stepName: jobStep.step_name,
+          deviations,
+          note: note!,
+        },
+        meta,
+      );
     }
 
     if (jobStep.is_stop) {
@@ -482,7 +567,7 @@ export async function completeStep(
       // moves to WAITING_STOP_APPROVAL (blocking all further checklist work).
       await trx('job_steps').where({ id: jobStep.id }).update({
         status: 'WAITING_APPROVAL',
-        note: input.note ?? null,
+        note,
         completed_by: actor.id,
         completed_at: trx.fn.now(),
         updated_at: trx.fn.now(),
@@ -512,8 +597,8 @@ export async function completeStep(
             jobStatus: 'WAITING_STOP_APPROVAL',
             stepStatus: 'WAITING_APPROVAL',
             attempt,
-            note: input.note ?? null,
-            measurements: toStore.map((m) => ({ id: m.measurement_id, value: m.value })),
+            note,
+            measurements: toStore.map(auditMeasurement),
           },
           ...meta,
         },
@@ -524,7 +609,7 @@ export async function completeStep(
 
     await trx('job_steps').where({ id: jobStep.id }).update({
       status: 'COMPLETED',
-      note: input.note ?? null,
+      note,
       completed_by: actor.id,
       completed_at: trx.fn.now(),
       updated_at: trx.fn.now(),
@@ -549,7 +634,7 @@ export async function completeStep(
           jobId,
           step: jobStep.step_name,
           sortOrder: jobStep.sort_order,
-          measurements: toStore.map((m) => ({ id: m.measurement_id, value: m.value })),
+          measurements: toStore.map(auditMeasurement),
           checklistCompleted: !remaining,
         },
         ...meta,

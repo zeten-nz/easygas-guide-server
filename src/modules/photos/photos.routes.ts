@@ -57,12 +57,19 @@ stepPhotosRouter.post(
     if (!req.file) {
       throw new ApiError(422, 'NO_FILE', "Rasm fayli yuborilmadi ('photo' maydoni)");
     }
+    // Multipart text field; parsed here because body validation runs before multer.
+    const rawSlot = (req.body as { slotId?: unknown } | undefined)?.slotId;
+    const slotId = rawSlot === undefined || rawSlot === '' ? null : Number(rawSlot);
+    if (slotId !== null && (!Number.isInteger(slotId) || slotId <= 0)) {
+      throw ApiError.badRequest("Noto'g'ri foto talabi", 'INVALID_PHOTO_SLOT');
+    }
     const photo = await service.uploadStepPhoto(
       req.user!,
       Number(req.params.jobId),
       Number(req.params.stepId),
       { buffer: req.file.buffer, originalname: req.file.originalname },
       requestMeta(req),
+      slotId,
     );
     res.status(201).json({ photo, message: 'Rasm yuklandi' });
   },

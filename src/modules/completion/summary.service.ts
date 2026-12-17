@@ -69,11 +69,11 @@ async function collectMaterial(conn: Knex | Knex.Transaction, jobId: number): Pr
     const photos = await conn('job_photos')
       .where({ job_step_id: s.id, attempt, status: 'READY' })
       .orderBy('id')
-      .select('id', 'hash', 'size_bytes');
+      .select('id', 'hash', 'size_bytes', 'slot_id');
     const measurements = await conn('step_measurements')
       .where({ job_step_id: s.id, attempt })
       .orderBy('measurement_id')
-      .select('measurement_id', 'value', 'is_within_range');
+      .select('measurement_id', 'value', 'value_text', 'is_within_range');
     stepSummaries.push({
       stepId: s.step_id,
       jobStepId: s.id,
@@ -83,8 +83,21 @@ async function collectMaterial(conn: Knex | Knex.Transaction, jobId: number): Pr
       status: s.status,
       attempt,
       requiredPhotos: s.required_photos,
-      evidence: photos.map((p: any) => ({ photoId: p.id, sha256: p.hash, size: p.size_bytes })),
-      measurements: measurements.map((m: any) => ({ measurementId: m.measurement_id, value: String(m.value), withinRange: !!m.is_within_range })),
+      // New keys are added ONLY when present (canonical serialization omits
+      // undefined), so summaries of jobs without slots/text answers keep the
+      // exact shape — and digest — they were signed with.
+      evidence: photos.map((p: any) => ({
+        photoId: p.id,
+        sha256: p.hash,
+        size: p.size_bytes,
+        slotId: p.slot_id ?? undefined,
+      })),
+      measurements: measurements.map((m: any) => ({
+        measurementId: m.measurement_id,
+        value: m.value == null ? null : String(m.value),
+        valueText: m.value_text ?? undefined,
+        withinRange: !!m.is_within_range,
+      })),
     });
   }
 

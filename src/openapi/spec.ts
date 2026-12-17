@@ -1567,8 +1567,13 @@ export const openapiSpec = {
                     type: 'array',
                     items: {
                       type: 'object',
-                      required: ['measurementId', 'value'],
-                      properties: { measurementId: { type: 'integer' }, value: { type: 'number' } },
+                      required: ['measurementId'],
+                      description: 'NUMBER/BOOLEAN answers use value (BOOLEAN: 1 = yes, 0 = no); SELECT/TEXT answers use valueText.',
+                      properties: {
+                        measurementId: { type: 'integer' },
+                        value: { type: ['number', 'null'] },
+                        valueText: { type: ['string', 'null'], maxLength: 500 },
+                      },
                     },
                   },
                 },
@@ -1768,6 +1773,10 @@ export const openapiSpec = {
                 required: ['photo'],
                 properties: {
                   photo: { type: 'string', format: 'binary', description: 'image/jpeg, image/png, or image/webp.' },
+                  slotId: {
+                    type: 'integer',
+                    description: 'Named photo slot of this step the photo satisfies. Required when the step defines photo slots.',
+                  },
                 },
               },
             },
@@ -2289,8 +2298,9 @@ export const openapiSpec = {
                   requirements: { type: 'string' },
                   isStop: { type: 'boolean' },
                   riskWeight: { type: 'integer' },
-                  requiredPhotos: { type: 'integer' },
+                  requiredPhotos: { type: 'integer', description: 'Ignored when photoSlots is non-empty (slot count is the requirement).' },
                   measurements: { type: 'array', items: { $ref: '#/components/schemas/MeasurementInput' } },
+                  photoSlots: { type: 'array', items: { $ref: '#/components/schemas/PhotoSlotInput' } },
                 },
               },
             },
@@ -2330,8 +2340,9 @@ export const openapiSpec = {
                   requirements: { type: ['string', 'null'] },
                   isStop: { type: 'boolean' },
                   riskWeight: { type: 'integer' },
-                  requiredPhotos: { type: 'integer' },
+                  requiredPhotos: { type: 'integer', description: 'Ignored when photoSlots is non-empty (slot count is the requirement).' },
                   measurements: { type: 'array', items: { $ref: '#/components/schemas/MeasurementInput' } },
+                  photoSlots: { type: 'array', items: { $ref: '#/components/schemas/PhotoSlotInput' } },
                 },
               },
             },
@@ -3272,29 +3283,64 @@ export const openapiSpec = {
       },
 
       // ---- Checklist template ----
+      MeasurementKind: {
+        type: 'string',
+        enum: ['NUMBER', 'BOOLEAN', 'SELECT', 'TEXT'],
+        description: 'NUMBER: unit + min/max. BOOLEAN: expectedValue 1/0. SELECT: options + expectedText. TEXT: free text.',
+      },
+      LimitMode: {
+        type: 'string',
+        enum: ['HARD', 'NOTE'],
+        description: 'HARD: an out-of-rule answer blocks the step. NOTE: allowed with a step note; raises a MEASUREMENT_OUT_OF_RANGE risk.',
+      },
       MeasurementInput: {
         type: 'object',
-        description: 'Measurement definition supplied when authoring a template step.',
-        required: ['name', 'unit', 'required'],
+        description: 'Measurement definition supplied when authoring a template step. Fields that do not apply to the kind are dropped.',
+        required: ['name'],
         properties: {
           name: { type: 'string' },
-          unit: { type: 'string' },
+          kind: { $ref: '#/components/schemas/MeasurementKind' },
+          unit: { type: 'string', description: 'Required for NUMBER.' },
           minValue: { type: ['number', 'null'] },
           maxValue: { type: ['number', 'null'] },
           expectedValue: { type: ['number', 'null'] },
+          options: { type: ['array', 'null'], items: { type: 'string' }, description: 'SELECT only, at least 2 distinct values.' },
+          expectedText: { type: ['string', 'null'], description: 'SELECT only: must be one of options.' },
+          limitMode: { $ref: '#/components/schemas/LimitMode' },
           required: { type: 'boolean' },
+        },
+      },
+      PhotoSlotInput: {
+        type: 'object',
+        required: ['code', 'label'],
+        properties: {
+          code: { type: 'string', maxLength: 20, description: 'Short code, unique within the step (e.g. P02).' },
+          label: { type: 'string', maxLength: 150 },
+        },
+      },
+      PhotoSlot: {
+        type: 'object',
+        required: ['id', 'code', 'label'],
+        properties: {
+          id: { type: 'integer' },
+          code: { type: 'string' },
+          label: { type: 'string' },
         },
       },
       MeasurementDef: {
         type: 'object',
-        required: ['id', 'name', 'unit', 'required'],
+        required: ['id', 'name', 'kind', 'unit', 'limitMode', 'required'],
         properties: {
           id: { type: 'integer' },
           name: { type: 'string' },
+          kind: { $ref: '#/components/schemas/MeasurementKind' },
           unit: { type: 'string' },
           minValue: { type: ['number', 'null'] },
           maxValue: { type: ['number', 'null'] },
           expectedValue: { type: ['number', 'null'] },
+          options: { type: ['array', 'null'], items: { type: 'string' } },
+          expectedText: { type: ['string', 'null'] },
+          limitMode: { $ref: '#/components/schemas/LimitMode' },
           required: { type: 'boolean' },
         },
       },
@@ -3311,6 +3357,7 @@ export const openapiSpec = {
           riskWeight: { type: 'integer' },
           requiredPhotos: { type: 'integer' },
           measurements: { type: 'array', items: { $ref: '#/components/schemas/MeasurementDef' } },
+          photoSlots: { type: 'array', items: { $ref: '#/components/schemas/PhotoSlot' } },
         },
       },
       TemplateVersion: {
@@ -3353,6 +3400,7 @@ export const openapiSpec = {
             type: 'object',
             properties: {
               submittedValue: { type: ['number', 'null'] },
+              submittedText: { type: ['string', 'null'] },
               isWithinRange: { type: ['boolean', 'null'] },
             },
           },
@@ -3377,6 +3425,7 @@ export const openapiSpec = {
         properties: {
           id: { type: 'integer' },
           attempt: { type: 'integer' },
+          slotId: { type: ['integer', 'null'] },
           originalName: { type: 'string' },
           mimeType: { type: 'string', enum: ['image/jpeg', 'image/png', 'image/webp'] },
           sizeBytes: { type: 'integer' },
@@ -3406,6 +3455,15 @@ export const openapiSpec = {
           stopApproval: { anyOf: [{ $ref: '#/components/schemas/StepStopApproval' }, { type: 'null' }] },
           currentAttempt: { type: 'integer' },
           photos: { type: 'array', items: { $ref: '#/components/schemas/StepPhoto' } },
+          photoSlots: {
+            type: 'array',
+            items: {
+              allOf: [
+                { $ref: '#/components/schemas/PhotoSlot' },
+                { type: 'object', required: ['covered'], properties: { covered: { type: 'boolean' } } },
+              ],
+            },
+          },
           photoProgress: {
             type: 'object',
             properties: { have: { type: 'integer' }, need: { type: 'integer' } },

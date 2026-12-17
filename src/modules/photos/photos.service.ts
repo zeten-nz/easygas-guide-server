@@ -46,6 +46,8 @@ async function loadScopedJob(actor: AuthUser, jobId: number) {
 export interface PhotoDetail {
   id: number;
   attempt: number;
+  /** Named photo slot this evidence satisfies (null for unnamed evidence). */
+  slotId: number | null;
   originalName: string;
   mimeType: string;
   sizeBytes: number;
@@ -105,6 +107,7 @@ export async function uploadStepPhoto(
   jobStepId: number,
   file: { buffer: Buffer; originalname: string },
   meta: RequestMeta,
+  slotId: number | null = null,
 ): Promise<PhotoDetail> {
   const job = await loadScopedJob(actor, jobId);
   if (!isWorkable(job)) {
@@ -144,6 +147,18 @@ export async function uploadStepPhoto(
     }
     const attempt = jobStep.attempt as number;
 
+    // Named photo slots: a step that defines slots only accepts photos bound
+    // to one of ITS slots, so every requirement is satisfied by the shot it names.
+    const stepSlotIds = (await trx('checklist_step_photo_slots')
+      .where({ step_id: jobStep.step_id })
+      .pluck('id')) as number[];
+    if (stepSlotIds.length > 0 && slotId === null) {
+      throw new ApiError(422, 'PHOTO_SLOT_REQUIRED', 'Rasm qaysi talab uchun ekanini tanlang');
+    }
+    if (slotId !== null && !stepSlotIds.includes(slotId)) {
+      throw ApiError.badRequest("Noto'g'ri foto talabi", 'INVALID_PHOTO_SLOT');
+    }
+
     // Only READY (or in-flight PENDING) rows of THIS attempt count toward the limit.
     const [{ c: existing }] = (await trx('job_photos')
       .where({ job_step_id: jobStepId, attempt })
@@ -157,6 +172,7 @@ export async function uploadStepPhoto(
       job_id: jobId,
       job_step_id: jobStepId,
       attempt,
+      slot_id: slotId,
       status: 'PENDING',
       storage_key: storageKey,
       original_name: file.originalname.slice(0, 255),
@@ -173,7 +189,7 @@ export async function uploadStepPhoto(
         action: 'PHOTO_UPLOAD_STARTED',
         entityType: 'job_photo',
         entityId: newId,
-        newValue: { jobId, jobStepId, attempt, mime, sizeBytes: size },
+        newValue: { jobId, jobStepId, attempt, mime, sizeBytes: size, ...(slotId !== null ? { slotId } : {}) },
         ...meta,
       },
       trx,
@@ -258,6 +274,7 @@ export async function uploadStepPhoto(
   return {
     id: detail.id,
     attempt: detail.attempt,
+    slotId: detail.slot_id ?? null,
     originalName: detail.original_name,
     mimeType: detail.mime_type,
     sizeBytes: detail.size_bytes,
@@ -298,6 +315,7 @@ export async function listStepPhotos(actor: AuthUser, jobId: number, jobStepId: 
   return rows.map((row: Record<string, any>) => ({
     id: row.id,
     attempt: row.attempt,
+    slotId: row.slot_id ?? null,
     originalName: row.original_name,
     mimeType: row.mime_type,
     sizeBytes: row.size_bytes,
