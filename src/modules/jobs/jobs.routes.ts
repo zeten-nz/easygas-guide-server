@@ -165,7 +165,14 @@ jobsRouter.post(
       requestMeta(req),
       submittedDigest,
     );
-    res.status(201).json({ signature, message: 'Mijoz imzosi saqlandi' });
+    // The signature is the job's last act: with closeAfter=true (the app always
+    // sends it) the job closes right here when everything else is done
+    // (null = still open, readiness says what is left).
+    const closeAfter = req.body?.closeAfter === 'true' || req.body?.closeAfter === true;
+    const closedAs = closeAfter
+      ? await completionService.closeAfterSignature(req.user!, Number(req.params.id), requestMeta(req))
+      : null;
+    res.status(201).json({ signature, closedAs, message: 'Mijoz imzosi saqlandi' });
   },
 );
 

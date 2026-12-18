@@ -64,9 +64,16 @@ async function http(method: string, pathname: string, opts: { body?: unknown; co
   return { status: res.status, body, setCookies: res.headers.getSetCookie() };
 }
 
-async function uploadFile(pathname: string, field: string, bytes: Buffer, cookie?: string): Promise<HttpResult> {
+async function uploadFile(
+  pathname: string,
+  field: string,
+  bytes: Buffer,
+  cookie?: string,
+  extra: Record<string, string> = {},
+): Promise<HttpResult> {
   const form = new FormData();
   form.append(field, new Blob([new Uint8Array(bytes)], { type: 'image/png' }), 'file.png');
+  for (const [k, v] of Object.entries(extra)) form.append(k, v);
   const res = await fetch(`${baseUrl}${pathname}`, { method: 'POST', headers: cookie ? { cookie, 'x-csrf-token': csrfTokenFor(cookie.split('=')[1] ?? '') } : {}, body: form });
   const text = await res.text();
   let body: any = null;
@@ -549,6 +556,71 @@ async function run(): Promise<void> {
       const found = await db('audit_logs').where({ action }).whereIn('entity_id', entityIds).first();
       assert.ok(found, `audit chain missing ${action}`);
     }
+  });
+
+  // ------------------------- CLOSE ON SIGNATURE -------------------------
+
+  const signAndClose = (jobId: number, cookie: string) =>
+    uploadFile(`/api/v1/jobs/${jobId}/signature`, 'signature', PNG_BYTES, cookie, { closeAfter: 'true' });
+
+  await test('signature with closeAfter: the executing USTA signs and the job closes in the same request', async () => {
+    const job = await prepareReady('TCM008HH');
+    const res = await signAndClose(job.jobId, ustaACookie);
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.body.closedAs, 'COMPLETED');
+    assert.ok(res.body.signature, 'the signature is still returned');
+
+    const row = await db('jobs').where({ id: job.jobId }).first();
+    assert.equal(row.status, 'COMPLETED');
+    assert.equal(row.closed_by, fx.ids.ustaA, 'the signature saver is the closer');
+    const audit = await db('audit_logs').where({ action: 'JOB_CLOSED', entity_type: 'job', entity_id: String(job.jobId) });
+    assert.equal(audit.length, 1, 'exactly one close audit');
+    const nv = typeof audit[0].new_value === 'string' ? JSON.parse(audit[0].new_value) : audit[0].new_value;
+    assert.equal(nv.via, 'SIGNATURE');
+    assert.ok(await db('completion_snapshots').where({ job_id: job.jobId }).first(), 'completion snapshot finalized');
+    assert.equal((await closeJob(job.jobId, masterACookie)).status, 409, 'nothing left to close');
+  });
+
+  await test('signature with closeAfter but a blocking risk: signature kept, job stays open; re-sign after resolution closes', async () => {
+    const job = await prepareReady('TCM009II');
+    const [riskId] = await db('risk_events').insert({
+      job_id: job.jobId, cycle: 1, hazard: 'TEST', description: 'Sinov bloklovchi xavf',
+      severity: 4, likelihood: 4, score: 16, level: 'CRITICAL', blocking: true, matrix_version: 'v1',
+      source: 'MANUAL', status: 'OPEN', created_by: fx.ids.masterA,
+    });
+    const res = await signAndClose(job.jobId, ustaACookie);
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    assert.equal(res.body.closedAs, null);
+    assert.equal((await db('jobs').where({ id: job.jobId }).first()).status, 'IN_PROGRESS');
+    assert.equal((await db('customer_signatures').where({ job_id: job.jobId, status: 'READY' })).length, 1);
+
+    await db('risk_events').where({ id: riskId }).update({ status: 'RESOLVED', resolved_by: fx.ids.masterA, resolved_at: db.fn.now() });
+    // The risk is part of the signed summary: resolving it changes the document,
+    // so the old signature is stale and the customer signs again — which closes.
+    const btn = await closeJob(job.jobId, masterACookie);
+    assert.equal(btn.status, 409);
+    assert.equal(btn.body.error.code, 'SIGNATURE_STALE');
+    const again = await signAndClose(job.jobId, ustaACookie);
+    assert.equal(again.status, 201, JSON.stringify(again.body));
+    assert.equal(again.body.closedAs, 'COMPLETED');
+  });
+
+  await test('signature without closeAfter keeps the old behaviour (job stays open)', async () => {
+    const job = await prepareReady('TCM010JJ');
+    const res = await uploadFile(`/api/v1/jobs/${job.jobId}/signature`, 'signature', PNG_BYTES, ustaACookie);
+    assert.equal(res.status, 201);
+    assert.equal(res.body.closedAs, null);
+    assert.equal((await db('jobs').where({ id: job.jobId }).first()).status, 'IN_PROGRESS');
+  });
+
+  await test('signature-close racing a button close: exactly one close, one JOB_CLOSED audit', async () => {
+    const job = await prepareReady('TCM011KK');
+    const [sig, btn] = await Promise.all([signAndClose(job.jobId, ustaACookie), closeJob(job.jobId, masterACookie)]);
+    assert.equal(sig.status, 201, JSON.stringify(sig.body));
+    const closers = [sig.body.closedAs === 'COMPLETED', btn.status === 200].filter(Boolean).length;
+    assert.equal(closers, 1, `sig=${sig.body.closedAs} btn=${btn.status}`);
+    const audits = await db('audit_logs').where({ action: 'JOB_CLOSED', entity_type: 'job', entity_id: String(job.jobId) });
+    assert.equal(audits.length, 1);
   });
 
   await cleanup();
