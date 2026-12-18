@@ -14,6 +14,7 @@ import { evaluateMeasurement, kindOf, limitModeOf } from '../checklist/measureme
 import { assertRiskPolicyApproved } from '../risk/risk-policy.service';
 import { currentSummaryDigest, buildCompletionSnapshot, buildSignableSummary, getCompletionSnapshot, SUMMARY_SCHEMA_VERSION, SNAPSHOT_SCHEMA_VERSION } from '../completion/summary.service';
 import type { AuthUser } from '../../types/auth';
+import { canExecuteJob } from './assignment.service';
 
 /** Phase 10D: exposes the server-built signable summary + digest to routes. */
 export async function getSignableSummary(jobId: number) {
@@ -610,7 +611,17 @@ async function finalizeSnapshot(trx: Knex.Transaction, jobId: number, cycle: num
  * completion happens in confirmQuality. Concurrent closes/approvals serialize
  * on the job row lock; failure = rollback, zero partial state.
  */
-export async function closeJob(actor: AuthUser, jobId: number, meta: RequestMeta): Promise<void> {
+/** How a close was triggered — recorded in the audit row. */
+export type CloseVia = 'BUTTON' | 'SIGNATURE';
+/** Where a successful close left the job. */
+export type ClosedAs = 'COMPLETED' | 'QUALITY_REVIEW';
+
+export async function closeJob(
+  actor: AuthUser,
+  jobId: number,
+  meta: RequestMeta,
+  via: CloseVia = 'BUTTON',
+): Promise<ClosedAs> {
   // Pre-lock: scope + status + DB readiness, then completion-time object
   // verification. Storage I/O runs here, BEFORE the write lock, so we never hold
   // the job/step row locks during a storage stat (same rule as the upload path).
@@ -624,7 +635,7 @@ export async function closeJob(actor: AuthUser, jobId: number, meta: RequestMeta
   }
   await assertReadyEvidenceObjects(jobId);
 
-  await db.transaction(async (trx) => {
+  return db.transaction(async (trx): Promise<ClosedAs> => {
     const job = await loadScopedJob(actor, jobId, trx, true);
     const reopenCycle = job.status === 'REOPENED';
     if (job.status !== 'IN_PROGRESS' && !reopenCycle) {
@@ -651,12 +662,12 @@ export async function closeJob(actor: AuthUser, jobId: number, meta: RequestMeta
           entityType: 'job',
           entityId: jobId,
           oldValue: { status: 'REOPENED' },
-          newValue: { status: 'QUALITY_REVIEW', conditions: readiness.conditions },
+          newValue: { status: 'QUALITY_REVIEW', conditions: readiness.conditions, via },
           ...meta,
         },
         trx,
       );
-      return;
+      return 'QUALITY_REVIEW';
     }
 
     await trx('jobs')
@@ -670,14 +681,40 @@ export async function closeJob(actor: AuthUser, jobId: number, meta: RequestMeta
         entityType: 'job',
         entityId: jobId,
         oldValue: { status: 'IN_PROGRESS' },
-        newValue: { status: 'COMPLETED', conditions: readiness.conditions },
+        newValue: { status: 'COMPLETED', conditions: readiness.conditions, via },
         ...meta,
       },
       trx,
     );
     // Phase 10D: immutable completion snapshot for this cycle (idempotent).
     await finalizeSnapshot(trx, jobId, cycle, actor.id, meta);
+    return 'COMPLETED';
   });
+}
+
+/**
+ * The customer's signature is the last act of a job: once it is saved by the
+ * person performing the job and every completion condition holds, the job
+ * closes on its own (COMPLETED, or QUALITY_REVIEW for a reopened cycle) —
+ * through the very same gate and transaction as the close button.
+ *
+ * Never throws: the signature is already stored. When a condition is still
+ * missing (or the saver is not the job's executor) the job simply stays open
+ * and the readiness panel says what is left.
+ */
+export async function closeAfterSignature(actor: AuthUser, jobId: number, meta: RequestMeta): Promise<ClosedAs | null> {
+  try {
+    const job = await loadScopedJob(actor, jobId);
+    if (job.status !== 'IN_PROGRESS' && job.status !== 'REOPENED') return null;
+    if (!canExecuteJob(actor, job)) return null;
+    const readiness = await validateJobCompletion(jobId);
+    if (!readiness.canComplete) return null;
+    return await closeJob(actor, jobId, meta, 'SIGNATURE');
+  } catch (err) {
+    if (err instanceof ApiError) return null;
+    logger.warn({ err, jobId }, 'Auto-close after signature failed; job stays open');
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------

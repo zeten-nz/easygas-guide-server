@@ -1280,7 +1280,7 @@ export const openapiSpec = {
         operationId: 'jobsUploadSignature',
         summary: 'Upload customer signature',
         description:
-          'Requires permission: checklist.execute. Accepts the signature image. Optionally send `summaryDigest` to bind the signature to the exact signable summary the customer reviewed (mismatch returns 409 SUMMARY_STALE).',
+          'Requires permission: checklist.execute. Accepts the signature image. Optionally send `summaryDigest` to bind the signature to the exact signable summary the customer reviewed (mismatch returns 409 SUMMARY_STALE). With `closeAfter=true`, when the saver performs the job and every completion condition holds, the job closes in the same request: `closedAs` is COMPLETED (or QUALITY_REVIEW for a reopened cycle); null means it stays open.',
         parameters: [{ $ref: '#/components/parameters/CsrfTokenHeader' }],
         requestBody: {
           required: true,
@@ -1292,6 +1292,7 @@ export const openapiSpec = {
                 properties: {
                   signature: { type: 'string', format: 'binary', description: 'Signature image (png).' },
                   summaryDigest: { type: 'string' },
+                  closeAfter: { type: 'string', enum: ['true', 'false'], description: 'Close the job right after the signature when every completion condition holds.' },
                 },
               },
             },
@@ -1299,8 +1300,20 @@ export const openapiSpec = {
         },
         responses: {
           '201': {
-            description: 'Signature stored.',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/SignatureDetail' } } },
+            description: 'Signature stored (and the job closed when ready).',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['signature', 'closedAs', 'message'],
+                  properties: {
+                    signature: { $ref: '#/components/schemas/SignatureDetail' },
+                    closedAs: { type: 'string', enum: ['COMPLETED', 'QUALITY_REVIEW'], nullable: true },
+                    message: { type: 'string' },
+                  },
+                },
+              },
+            },
           },
           '401': { $ref: '#/components/responses/Unauthorized' },
           '403': { $ref: '#/components/responses/Forbidden' },
