@@ -404,6 +404,44 @@ export const openapiSpec = {
         },
       },
     },
+    '/users/{id}/master': {
+      parameters: [{ $ref: '#/components/parameters/IdPath' }],
+      put: {
+        tags: ['Users'],
+        operationId: 'usersSetMaster',
+        summary: 'Link an USTA to their supervising MASTER',
+        description:
+          'Requires permission: users.assign_master (RAHBAR own branch, ADMIN). masterId null unlinks. When linked, only that MASTER may decide the USTA\'s STOP checkpoints.',
+        parameters: [{ $ref: '#/components/parameters/CsrfTokenHeader' }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['masterId'],
+                properties: { masterId: { type: ['integer', 'null'] } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Link updated.',
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { user: { $ref: '#/components/schemas/UserDetail' } } },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/BadRequest' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '422': { $ref: '#/components/responses/ValidationError' },
+        },
+      },
+    },
     '/users/{id}/block': {
       parameters: [{ $ref: '#/components/parameters/IdPath' }],
       post: {
@@ -1598,6 +1636,31 @@ export const openapiSpec = {
         },
       },
     },
+    '/jobs/{jobId}/checklist/steps/{stepId}/edit': {
+      parameters: [{ $ref: '#/components/parameters/JobIdPath' }, { $ref: '#/components/parameters/StepIdPath' }],
+      post: {
+        tags: ['Checklist'],
+        operationId: 'checklistEditStep',
+        summary: 'Edit a done checklist step',
+        description:
+          'Requires permission: checklist.execute. IN_PROGRESS jobs only: reopens a done step in the SAME attempt so its answers and photos can be changed; an edited STOP needs a fresh Master decision on resubmission.',
+        parameters: [{ $ref: '#/components/parameters/CsrfTokenHeader' }],
+        responses: {
+          '200': {
+            description: 'Step reopened for editing.',
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { checklist: { $ref: '#/components/schemas/JobChecklist' } } },
+              },
+            },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': { $ref: '#/components/responses/Conflict' },
+        },
+      },
+    },
     '/jobs/{jobId}/checklist/steps/{stepId}/redo': {
       parameters: [{ $ref: '#/components/parameters/JobIdPath' }, { $ref: '#/components/parameters/StepIdPath' }],
       post: {
@@ -1646,6 +1709,70 @@ export const openapiSpec = {
           '401': { $ref: '#/components/responses/Unauthorized' },
           '403': { $ref: '#/components/responses/Forbidden' },
           '404': { $ref: '#/components/responses/NotFound' },
+        },
+      },
+    },
+    '/stops/pending': {
+      get: {
+        tags: ['STOP'],
+        operationId: 'stopsPending',
+        summary: "The Master's approval inbox",
+        description:
+          'Requires permission: stops.approve. PENDING STOP checkpoints the actor may decide now (branch scope, never their own work, linked USTA only for their master), oldest first, with the submitted values and photo ids.',
+        responses: {
+          '200': {
+            description: 'Pending STOPs.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    total: { type: 'integer' },
+                    stops: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          jobId: { type: 'integer' },
+                          jobStepId: { type: 'integer' },
+                          stepName: { type: 'string' },
+                          stepOrder: { type: 'integer' },
+                          vehicle: {
+                            type: 'object',
+                            properties: {
+                              make: { type: ['string', 'null'] },
+                              model: { type: ['string', 'null'] },
+                              plateNumber: { type: ['string', 'null'] },
+                            },
+                          },
+                          submittedByName: { type: 'string' },
+                          submittedAt: { type: 'string', format: 'date-time' },
+                          attempt: { type: 'integer' },
+                          measurements: {
+                            type: 'array',
+                            items: {
+                              type: 'object',
+                              properties: {
+                                name: { type: 'string' },
+                                unit: { type: 'string' },
+                                kind: { type: 'string' },
+                                value: { type: ['number', 'null'] },
+                                valueText: { type: ['string', 'null'] },
+                                withinRange: { type: ['boolean', 'null'] },
+                              },
+                            },
+                          },
+                          photoIds: { type: 'array', items: { type: 'integer' } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
         },
       },
     },
@@ -1792,6 +1919,28 @@ export const openapiSpec = {
           '404': { $ref: '#/components/responses/NotFound' },
           '409': { $ref: '#/components/responses/Conflict' },
           '422': { $ref: '#/components/responses/ValidationError' },
+        },
+      },
+    },
+    '/jobs/{jobId}/checklist/steps/{stepId}/photos/{photoId}': {
+      parameters: [
+        { $ref: '#/components/parameters/JobIdPath' },
+        { $ref: '#/components/parameters/StepIdPath' },
+        { $ref: '#/components/parameters/PhotoIdPath' },
+      ],
+      delete: {
+        tags: ['Photos'],
+        operationId: 'photosRemove',
+        summary: 'Remove a photo of a step being worked on',
+        description:
+          'Requires permission: checklist.execute. Only while the step is PENDING (in progress or being edited); the stored object is deleted.',
+        parameters: [{ $ref: '#/components/parameters/CsrfTokenHeader' }],
+        responses: {
+          '200': { description: 'Photo removed.' },
+          '401': { $ref: '#/components/responses/Unauthorized' },
+          '403': { $ref: '#/components/responses/Forbidden' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '409': { $ref: '#/components/responses/Conflict' },
         },
       },
     },
@@ -3118,6 +3267,8 @@ export const openapiSpec = {
           role: { $ref: '#/components/schemas/RoleCode' },
           branchId: { type: ['integer', 'null'] },
           branchName: { type: ['string', 'null'] },
+          masterId: { type: ['integer', 'null'] },
+          masterName: { type: ['string', 'null'] },
           status: { $ref: '#/components/schemas/UserStatus' },
           lastLoginAt: { type: ['string', 'null'], format: 'date-time' },
           createdAt: { type: 'string', format: 'date-time' },
@@ -3408,10 +3559,12 @@ export const openapiSpec = {
       },
       StepStopApproval: {
         type: 'object',
-        required: ['status', 'attempt', 'submittedByName', 'submittedAt'],
+        required: ['status', 'attempt', 'submittedById', 'submittedByName', 'submittedAt'],
         properties: {
           status: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED'] },
           attempt: { type: 'integer' },
+          submittedById: { type: 'integer' },
+          teamMasterId: { type: ['integer', 'null'], description: 'Linked master who alone may decide this PENDING STOP; null = any branch master.' },
           submittedByName: { type: 'string' },
           submittedAt: { type: 'string', format: 'date-time' },
           decidedByName: { type: ['string', 'null'] },

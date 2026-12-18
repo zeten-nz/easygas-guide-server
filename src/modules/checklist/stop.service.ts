@@ -5,6 +5,7 @@ import { logAudit } from '../audit/audit.service';
 import { jobsBranchScope } from '../../rbac/permissions';
 import { workingStatus } from '../jobs/job-cycle';
 import { STEP_DONE_STATUSES } from './execution.service';
+import { activeTeamMasterId } from './team';
 import { linkStopRejectionRisk, resolveStopRisk } from '../risk/risk.service';
 import type { AuthUser } from '../../types/auth';
 
@@ -102,6 +103,24 @@ async function lockPendingStop(trx: Knex.Transaction, actor: AuthUser, jobId: nu
     .first();
   if (!step || step.status !== 'WAITING_APPROVAL') {
     throw ApiError.conflict("STOP bosqichi tasdiq kutish holatida emas", 'STOP_STEP_STATE_INVALID');
+  }
+
+  // Four-eyes rule: whoever performed or submitted the STOP step can never be
+  // the one who decides it — not even a MASTER working as the technician.
+  if (approval.submitted_by === actor.id || step.completed_by === actor.id) {
+    throw ApiError.forbidden(
+      "O'zingiz bajargan STOP bosqichini o'zingiz tasdiqlay olmaysiz — boshqa Master tasdiqlashi kerak",
+      'STOP_SELF_DECISION',
+    );
+  }
+
+  // Team structure (see team.ts): a linked USTA's STOP is decided by their master.
+  const teamMasterId = await activeTeamMasterId(trx, approval.submitted_by, job.branch_id);
+  if (teamMasterId !== null && teamMasterId !== actor.id) {
+    throw ApiError.forbidden(
+      "Bu ustaning STOP bosqichini faqat unga biriktirilgan Master tasdiqlaydi",
+      'STOP_NOT_YOUR_TEAM',
+    );
   }
 
   return { job, approval, step };

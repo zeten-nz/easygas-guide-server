@@ -21,6 +21,7 @@ import { jobsRouter } from './modules/jobs/jobs.routes';
 import { checklistTemplatesRouter } from './modules/checklist/templates.routes';
 import { jobChecklistRouter } from './modules/checklist/execution.routes';
 import { jobStopRouter } from './modules/checklist/stop.routes';
+import { stopsInboxRouter } from './modules/checklist/stop-inbox.routes';
 import { stepPhotosRouter } from './modules/photos/photos.routes';
 import { jobQualityRouter } from './modules/quality/quality.routes';
 import { jobRiskRouter } from './modules/risk/risk.routes';
@@ -109,6 +110,7 @@ export function createApp(options: CreateAppOptions = {}) {
   app.use('/api/v1/jobs/:jobId/checklist/steps/:stepId/photos', stepPhotosRouter);
   app.use('/api/v1/jobs/:jobId/checklist', jobChecklistRouter);
   app.use('/api/v1/jobs/:jobId/stop', jobStopRouter);
+  app.use('/api/v1/stops', stopsInboxRouter);
   app.use('/api/v1/jobs/:jobId/risks', jobRiskRouter);
   app.use('/api/v1/jobs/:jobId/gps', jobGpsRouter);
   app.use('/api/v1/jobs/:jobId/quality', jobQualityRouter);

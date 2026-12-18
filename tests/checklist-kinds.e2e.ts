@@ -405,8 +405,13 @@ async function run(): Promise<void> {
     const up = await upload(photos, ustaCookie, { slotId: String(p01) });
     assert.equal(up.status, 201, JSON.stringify(up.body));
     assert.equal(up.body.photo.slotId, p01);
-    // A second P01 shot must not stand in for P02.
-    assert.equal((await upload(photos, ustaCookie, { slotId: String(p01) })).status, 201);
+    // A second P01 shot REPLACES the first (deleted) — and never stands in for P02.
+    const again = await upload(photos, ustaCookie, { slotId: String(p01) });
+    assert.equal(again.status, 201);
+    const first = await db('job_photos').where({ id: up.body.photo.id }).first();
+    assert.equal(first.status, 'REMOVED');
+    assert.equal(first.failure_reason, 'REPLACED');
+    await assert.rejects(fs.access(path.resolve('./uploads', first.storage_key)), 'replaced object is deleted');
     const res = await complete(step1.id, { measurements: goodAnswers });
     assert.equal(res.status, 422);
     assert.equal(res.body.error.code, 'PHOTOS_REQUIRED');
@@ -488,11 +493,54 @@ async function run(): Promise<void> {
     const summary = await http('GET', `/api/v1/jobs/${jobId}/signable-summary`, { cookie: masterCookie });
     assert.equal(summary.status, 200, JSON.stringify(summary.body));
     const s1 = summary.body.summary.steps.find((s: any) => s.jobStepId === step1.id);
-    assert.ok(s1.evidence.length >= 3 && s1.evidence.every((e: any) => typeof e.slotId === 'number'));
+    assert.ok(s1.evidence.length === 2 && s1.evidence.every((e: any) => typeof e.slotId === 'number'));
     assert.ok(s1.measurements.some((m: any) => m.valueText === 'P0300'));
     // Numeric rows keep their historical shape: no valueText key at all.
     const s2 = summary.body.summary.steps.find((s: any) => s.jobStepId === step2.id);
     assert.deepEqual(Object.keys(s2.measurements[0]).sort(), ['measurementId', 'value', 'withinRange']);
+  });
+
+  await test('a done step can be edited until the job is finished (same attempt, values replaced)', async () => {
+    const edit = await http('POST', `/api/v1/jobs/${jobId}/checklist/steps/${step1.id}/edit`, { cookie: ustaCookie });
+    assert.equal(edit.status, 200, JSON.stringify(edit.body));
+    const v1 = edit.body.checklist.steps[0];
+    assert.equal(v1.status, 'PENDING');
+    assert.equal(v1.isCurrent, true);
+    assert.equal(v1.currentAttempt, 1, 'editing keeps the attempt');
+    assert.equal(edit.body.checklist.steps[1].status, 'COMPLETED', 'later steps stay done');
+    assert.deepEqual(v1.photoSlots.map((x: any) => x.covered), [true, true], 'photos stay in place');
+    const twice = await http('POST', `/api/v1/jobs/${jobId}/checklist/steps/${step1.id}/edit`, { cookie: ustaCookie });
+    assert.equal(twice.status, 409);
+    assert.equal(twice.body.error.code, 'STEP_NOT_DONE');
+
+    // Remove the P02 photo explicitly: row REMOVED, object deleted, slot uncovered.
+    const p02 = v1.photos.find((p: any) => p.slotId === step1.photoSlots[1].id);
+    const del = await http('DELETE', `${photos}/${p02.id}`, { cookie: ustaCookie });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    const removed = await db('job_photos').where({ id: p02.id }).first();
+    assert.equal(removed.status, 'REMOVED');
+    await assert.rejects(fs.access(path.resolve('./uploads', removed.storage_key)));
+    const blocked = await complete(step1.id, { measurements: goodAnswers });
+    assert.equal(blocked.status, 422);
+    assert.equal(blocked.body.error.code, 'PHOTOS_REQUIRED');
+
+    assert.equal((await upload(photos, ustaCookie, { slotId: String(step1.photoSlots[1].id) })).status, 201);
+    const again = await complete(step1.id, { measurements: goodAnswers });
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    const comp = again.body.checklist.steps[0].measurements.find((m: any) => m.name === 'Kompressiya farqi');
+    assert.equal(comp.submittedValue, 6, 'the new value replaced the old one');
+    assert.equal(again.body.checklist.steps[0].photos.length, 2, 'removed photos are not listed');
+    const rows = await db('step_measurements').where({ job_step_id: step1.id, measurement_id: mId('Kompressiya farqi') });
+    assert.equal(rows.length, 1);
+    assert.ok(again.body.checklist.completedAt, 'checklist complete again');
+
+    const audit = await db('audit_logs').where({ action: 'STEP_EDIT_STARTED', entity_id: String(step1.id) }).first();
+    const ov = typeof audit.old_value === 'string' ? JSON.parse(audit.old_value) : audit.old_value;
+    assert.ok(ov.measurements.some((m: any) => Number(m.value) === 14), 'old values kept in the audit');
+    assert.ok(await db('audit_logs').where({ action: 'PHOTO_REMOVED', entity_id: String(p02.id) }).first());
+    const gallery = await http('GET', `/api/v1/jobs/${jobId}/photos?limit=60`, { cookie: masterCookie });
+    assert.equal(gallery.status, 200, JSON.stringify(gallery.body));
+    assert.ok(!gallery.body.photos.some((p: any) => p.id === p02.id), 'removed photos are not in the report gallery');
   });
 
   void fx;

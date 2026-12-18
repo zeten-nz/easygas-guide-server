@@ -7,6 +7,9 @@ export interface UserWithRole extends UserRow {
 
 export interface UserWithRoleBranch extends UserWithRole {
   branch_name: string | null;
+  master_id?: number | null;
+  master_first?: string | null;
+  master_last?: string | null;
 }
 
 /** Single mapping point from a DB row to the safe authenticated-user shape. */
@@ -37,6 +40,9 @@ export interface UserDetail {
   role: RoleCode;
   branchId: number | null;
   branchName: string | null;
+  /** USTA only: the MASTER who supervises this technician (set by RAHBAR/ADMIN). */
+  masterId: number | null;
+  masterName: string | null;
   status: UserStatus;
   lastLoginAt: Date | null;
   createdAt: Date;
@@ -52,6 +58,8 @@ export function toUserDetail(row: UserWithRoleBranch): UserDetail {
     role: row.role_code,
     branchId: row.branch_id,
     branchName: row.branch_name,
+    masterId: row.master_id ?? null,
+    masterName: row.master_first ? `${row.master_first} ${row.master_last ?? ''}`.trim() : null,
     status: row.status,
     lastLoginAt: row.last_login_at,
     createdAt: row.created_at,

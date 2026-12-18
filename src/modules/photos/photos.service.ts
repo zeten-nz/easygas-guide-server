@@ -6,6 +6,7 @@ import { logAudit } from '../audit/audit.service';
 import { logger } from '../../utils/logger';
 import { jobsBranchScope } from '../../rbac/permissions';
 import { isWorkable } from '../jobs/job-cycle';
+import { canExecuteJob } from '../jobs/assignment.service';
 import { getStorageProvider } from '../../storage';
 import { StorageError } from '../../storage/storage.provider';
 import { inspectImage, type ImageMime } from '../../utils/image';
@@ -133,6 +134,11 @@ export async function uploadStepPhoto(
     if (!jobRow || !isWorkable(jobRow)) {
       throw ApiError.conflict("Foto yuklash uchun ish ish jarayonida bo'lishi kerak", 'JOB_NOT_IN_PROGRESS');
     }
+    // Same gate as complete/edit/remove: an upload can REPLACE a slot's photo
+    // (the old file is deleted), so only the job's executor may upload.
+    if (!canExecuteJob(actor, jobRow)) {
+      throw ApiError.forbidden('Bu ish sizga biriktirilmagan');
+    }
 
     const checklist = await trx('job_checklists').where({ job_id: jobId }).first();
     if (!checklist) throw ApiError.notFound('Bu ishga checklist biriktirilmagan');
@@ -160,9 +166,14 @@ export async function uploadStepPhoto(
     }
 
     // Only READY (or in-flight PENDING) rows of THIS attempt count toward the limit.
+    // A photo for an already-covered slot REPLACES that slot's photo, so the
+    // photo being replaced does not count against the limit.
     const [{ c: existing }] = (await trx('job_photos')
       .where({ job_step_id: jobStepId, attempt })
       .whereIn('status', ['PENDING', 'READY'])
+      .modify((q) => {
+        if (slotId !== null) q.whereNot((w) => w.where({ status: 'READY', slot_id: slotId }));
+      })
       .count({ c: '*' })) as [{ c: number | string }];
     if (Number(existing) >= MAX_PHOTOS_PER_ATTEMPT) {
       throw ApiError.conflict(`Bir urinish uchun ko'pi bilan ${MAX_PHOTOS_PER_ATTEMPT} ta rasm yuklash mumkin`, 'PHOTO_LIMIT');
@@ -243,6 +254,33 @@ export async function uploadStepPhoto(
     }
 
     await trx('job_photos').where({ id: registered.id }).update({ status: 'READY', ready_at: trx.fn.now() });
+
+    // Slot replacement: the slot's previous photo of this attempt is removed so
+    // it does not keep occupying storage; its object is deleted after commit.
+    const replaced = slotId === null
+      ? []
+      : ((await trx('job_photos')
+          .where({ job_step_id: jobStepId, attempt: registered.attempt, slot_id: slotId, status: 'READY' })
+          .whereNot({ id: registered.id })
+          .forUpdate()
+          .select('id', 'storage_key')) as { id: number; storage_key: string }[]);
+    for (const old of replaced) {
+      await trx('job_photos')
+        .where({ id: old.id })
+        .update({ status: 'REMOVED', failed_at: trx.fn.now(), failure_reason: 'REPLACED' });
+      await logAudit(
+        {
+          userId: actor.id,
+          action: 'PHOTO_REPLACED',
+          entityType: 'job_photo',
+          entityId: old.id,
+          newValue: { jobId, jobStepId, slotId, replacedBy: registered.id },
+          ...meta,
+        },
+        trx,
+      );
+    }
+
     await logAudit(
       {
         userId: actor.id,
@@ -254,8 +292,16 @@ export async function uploadStepPhoto(
       },
       trx,
     );
-    return { ok: true as const };
+    return { ok: true as const, replacedKeys: replaced.map((r) => r.storage_key) };
   });
+
+  if (finalized.ok) {
+    for (const key of finalized.replacedKeys) {
+      await getStorageProvider()
+        .delete(key)
+        .catch((err) => logger.warn({ err, storageKey: key }, 'Replaced photo object delete failed (reconciliation will catch it)'));
+    }
+  }
 
   if (!finalized.ok) {
     // The workflow moved on: the object we wrote is not referenced by valid
@@ -345,4 +391,63 @@ export async function getPhotoStream(
     }
     throw err;
   }
+}
+
+/**
+ * Remove a photo while its step is still being worked on (or edited): the
+ * row becomes REMOVED and the stored object is deleted, so a wrong shot never
+ * keeps occupying storage. Done/submitted steps stay untouchable.
+ */
+export async function removeStepPhoto(
+  actor: AuthUser,
+  jobId: number,
+  jobStepId: number,
+  photoId: number,
+  meta: RequestMeta,
+): Promise<void> {
+  await loadScopedJob(actor, jobId);
+
+  const storageKey = await db.transaction(async (trx) => {
+    const job = await trx('jobs').where({ id: jobId }).forUpdate().first();
+    if (!job || !isWorkable(job)) {
+      throw ApiError.conflict("Rasmni o'chirish uchun ish ish jarayonida bo'lishi kerak", 'JOB_NOT_IN_PROGRESS');
+    }
+    if (!canExecuteJob(actor, job)) {
+      throw ApiError.forbidden('Bu ish sizga biriktirilmagan');
+    }
+    const checklist = await trx('job_checklists').where({ job_id: jobId }).first();
+    const jobStep = checklist
+      ? await trx('job_steps').where({ id: jobStepId, job_checklist_id: checklist.id }).forUpdate().first()
+      : undefined;
+    if (!jobStep) throw ApiError.notFound('Bosqich topilmadi');
+    if (jobStep.status !== 'PENDING') {
+      throw ApiError.conflict("Yuborilgan/yakunlangan bosqich rasmini o'chirib bo'lmaydi", 'STEP_NOT_PENDING');
+    }
+    const photo = await trx('job_photos')
+      .where({ id: photoId, job_step_id: jobStepId, attempt: jobStep.attempt, status: 'READY' })
+      .forUpdate()
+      .first();
+    if (!photo) throw ApiError.notFound('Rasm topilmadi');
+
+    await trx('job_photos')
+      .where({ id: photo.id })
+      .update({ status: 'REMOVED', failed_at: trx.fn.now(), failure_reason: 'REMOVED_BY_USER' });
+    await logAudit(
+      {
+        userId: actor.id,
+        action: 'PHOTO_REMOVED',
+        entityType: 'job_photo',
+        entityId: photo.id,
+        oldValue: { status: 'READY' },
+        newValue: { jobId, jobStepId, slotId: photo.slot_id ?? null },
+        ...meta,
+      },
+      trx,
+    );
+    return photo.storage_key as string;
+  });
+
+  await getStorageProvider()
+    .delete(storageKey)
+    .catch((err) => logger.warn({ err, storageKey }, 'Removed photo object delete failed (reconciliation will catch it)'));
 }

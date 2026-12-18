@@ -65,6 +65,11 @@ export const resetUserPasswordSchema = z.object({
   reason: z.string().trim().min(5, "Sabab kamida 5 ta belgidan iborat bo'lishi kerak").max(500),
 });
 
+/** Team structure: the MASTER who supervises an USTA (null = unlink). */
+export const setUserMasterSchema = z.object({
+  masterId: z.number().int().positive().nullable(),
+});
+
 export type ListUsersQuery = z.infer<typeof listUsersQuerySchema>;
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;

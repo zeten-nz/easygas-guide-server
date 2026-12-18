@@ -21,6 +21,7 @@ export const PERMISSIONS = [
   'users.block',
   'users.assign_role',
   'users.reset_password', // ADMIN-only: issue a one-time temporary password (manual recovery)
+  'users.assign_master', // RAHBAR/ADMIN: link an USTA to the MASTER who supervises them
   'branches.manage',
   'registration.review',
 
@@ -95,7 +96,16 @@ export const ROLE_PERMISSIONS: Record<RoleCode, readonly Permission[]> = {
     'jobs.assign', // service master assigns/reassigns technicians
     'gps.override',
   ],
-  RAHBAR: ['jobs.view', 'five_why.create', 'users.view', 'users.create', 'customers.view', 'vehicles.view', 'catalog.view'],
+  RAHBAR: [
+    'jobs.view',
+    'five_why.create',
+    'users.view',
+    'users.create',
+    'users.assign_master',
+    'customers.view',
+    'vehicles.view',
+    'catalog.view',
+  ],
   SIFAT: [
     'jobs.view',
     'jobs.reopen',
@@ -116,6 +126,7 @@ export const ROLE_PERMISSIONS: Record<RoleCode, readonly Permission[]> = {
     'users.block',
     'users.assign_role',
     'users.reset_password',
+    'users.assign_master',
     'branches.manage',
     'registration.review',
     'customers.view',

@@ -167,7 +167,9 @@ export async function listJobPhotos(actor: AuthUser, jobId: number, query: ListJ
     .join('job_steps as js', 'js.id', 'p.job_step_id')
     .join('checklist_steps as cs', 'cs.id', 'js.step_id')
     .join('users as u', 'u.id', 'p.created_by')
-    .where('p.job_id', jobId);
+    .where('p.job_id', jobId)
+    // Replaced/removed photos are deleted from storage — not evidence, not listed.
+    .whereNot('p.status', 'REMOVED');
   if (query.jobStepId != null) base.where('p.job_step_id', query.jobStepId);
   if (cycleFilterIds != null) base.whereIn('p.id', cycleFilterIds);
 
